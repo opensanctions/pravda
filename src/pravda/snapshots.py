@@ -12,8 +12,8 @@ from pravda.storage import Storage
 class Snapshot:
     """A capture outcome; artifact fields are storage-relative paths.
 
-    ``id`` and ``captured_at`` are minted at capture. Failed captures are
-    returned with ``error`` set and no artifacts. Read artifacts back with
+    ``id`` and ``captured_at`` are minted at capture. A snapshot can retain
+    evidence even when ``error`` is set. Read artifacts back with
     ``storage.read_artifact(path)``, or derive a self-contained rendering
     with :meth:`derive_standalone_html`, which stores the result and
     returns its path.
@@ -26,7 +26,6 @@ class Snapshot:
     http_status: int | None
     error: str | None
     rendered_html: str | None
-    screenshot: str | None
     http_archive: dict | None
 
     async def derive_standalone_html(self, storage: Storage) -> str:

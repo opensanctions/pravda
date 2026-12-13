@@ -1,13 +1,11 @@
 """End-to-end tests for ``Pravda.capture`` against the test browser."""
 
 import pytest
-from playwright.async_api import Error as PlaywrightError
 
 from pravda import Pravda
 from tests.helpers import (
     PNG_BYTES,
     fulfill_html,
-    fulfill_pdf,
     fulfill_standalone,
 )
 
@@ -22,7 +20,6 @@ async def test_capture_unreachable_url_returns_failed_snapshot(pravda: Pravda):
     assert snapshot.error is not None
     assert snapshot.final_url is None
     assert snapshot.rendered_html is None
-    assert snapshot.screenshot is None
     assert snapshot.http_archive is None
 
 
@@ -144,31 +141,6 @@ async def test_capture_drive_interaction_and_readiness_captured(
 
 
 @pytest.mark.asyncio
-async def test_capture_drive_download_uses_download_url_and_skips_blank_page(
-    pravda: Pravda,
-):
-    """A drive goto to a PDF records the download and skips the blank page artifacts."""
-
-    async def drive(page, url):
-        await page.route(url, fulfill_pdf)
-        # goto hands off to Chrome's downloader and raises; catch it.
-        try:
-            await page.goto(url, wait_until="commit")
-        except PlaywrightError:
-            pass
-
-    snapshot = await pravda.capture("https://example.com/doc.pdf", drive=drive)
-
-    assert snapshot.url == "https://example.com/doc.pdf"
-    assert snapshot.final_url == "https://example.com/doc.pdf"
-    assert snapshot.http_status == 200
-    assert snapshot.error is None
-    assert snapshot.rendered_html is None
-    assert snapshot.screenshot is None
-    assert snapshot.http_archive is not None
-
-
-@pytest.mark.asyncio
 async def test_capture_drive_playwright_error_returns_failed_snapshot(
     pravda: Pravda,
 ):
@@ -184,7 +156,6 @@ async def test_capture_drive_playwright_error_returns_failed_snapshot(
     assert snapshot.error is not None
     assert snapshot.final_url is None
     assert snapshot.rendered_html is None
-    assert snapshot.screenshot is None
     assert snapshot.http_archive is None
 
 
@@ -226,15 +197,16 @@ async def test_capture_drive_requires_navigation(pravda: Pravda):
 
 
 @pytest.mark.asyncio
-async def test_capture_drive_arbitrary_error_propagates(pravda: Pravda):
-    """A non-Playwright drive-callback exception propagates."""
+@pytest.mark.parametrize("error_type", [ValueError, TimeoutError])
+async def test_capture_drive_arbitrary_error_propagates(pravda: Pravda, error_type):
+    """A caller's own timeout is not a Pravda deadline."""
 
     async def drive(page, url):
         await page.route(url, fulfill_html)
         await page.goto(url, wait_until="load")
-        raise ValueError("caller bug")
+        raise error_type("caller bug")
 
-    with pytest.raises(ValueError, match="caller bug"):
+    with pytest.raises(error_type, match="caller bug"):
         await pravda.capture("https://example.com", drive=drive)
 
 

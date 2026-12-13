@@ -39,10 +39,6 @@ class InfrastructureError(Exception):
     """The browser endpoint never came up; nothing about the URL was attempted."""
 
 
-class _CaptureFailure(Exception):
-    """The capture exceeded its wall-clock budget."""
-
-
 class _FinalizationError(Exception):
     """The recording could not be finalized."""
 
@@ -52,7 +48,6 @@ class StoredArtifacts:
     """Stored artifact paths and manifest produced by finalization."""
 
     rendered_html: str | None = None
-    screenshot: str | None = None
     http_archive: dict | None = None
 
 
@@ -85,11 +80,6 @@ async def _store_artifacts(
         rendered_html = await storage.put_artifact(
             result.html.encode(), "html", result.final_url
         )
-    screenshot = None
-    if result.screenshot is not None:
-        screenshot = await storage.put_artifact(
-            result.screenshot, "png", result.final_url
-        )
 
     http_archive = await capture_http_archive(
         http_archive_path, result.final_url, storage, download=result.download
@@ -97,11 +87,7 @@ async def _store_artifacts(
     if http_archive is None:
         raise _FinalizationError("browser context produced an invalid HTTP archive")
 
-    return StoredArtifacts(
-        rendered_html=rendered_html,
-        screenshot=screenshot,
-        http_archive=http_archive,
-    )
+    return StoredArtifacts(rendered_html=rendered_html, http_archive=http_archive)
 
 
 async def _capture(
@@ -137,28 +123,31 @@ async def _capture(
                     f"browser connection setup failed: {error}"
                 ) from error
 
+            artifacts = StoredArtifacts()
+            deadline = asyncio.timeout(timeouts.snapshot)
             try:
-                try:
-                    async with asyncio.timeout(timeouts.snapshot):
-                        if drive is None:
-                            result = await capture_page(page, url, timeouts)
-                        else:
-                            result = await capture_driven(page, url, drive, timeouts)
-                except asyncio.TimeoutError as error:
-                    raise _CaptureFailure(
-                        f"capture exceeded {timeouts.snapshot:g}s wall-clock budget"
-                    ) from error
-                await _close_context(context, timeouts)
-                artifacts = await _store_artifacts(result, http_archive_path, storage)
-            except (
-                DriveTimeoutError,
-                PlaywrightError,
-                _CaptureFailure,
-                _FinalizationError,
-            ) as error:
-                logger.error("Capture failed for %s: %s", url, error)
+                async with deadline:
+                    if drive is None:
+                        result = await capture_page(page, url, timeouts)
+                    else:
+                        result = await capture_driven(page, url, drive, timeouts)
+                    await _close_context(context, timeouts)
+            except TimeoutError:
+                if not deadline.expired():
+                    raise
+                result = CaptureResult(
+                    error=f"capture exceeded {timeouts.snapshot:g}s wall-clock budget"
+                )
+            except (DriveTimeoutError, PlaywrightError, _FinalizationError) as error:
                 result = CaptureResult(error=str(error))
-                artifacts = StoredArtifacts()
+            else:
+                # Artifact storage has no deadline and its errors propagate.
+                try:
+                    artifacts = await _store_artifacts(
+                        result, http_archive_path, storage
+                    )
+                except _FinalizationError as error:
+                    result = CaptureResult(error=str(error))
 
     snapshot = Snapshot(
         id=uuid.uuid4(),
@@ -168,10 +157,10 @@ async def _capture(
         http_status=result.http_status,
         error=result.error,
         rendered_html=artifacts.rendered_html,
-        screenshot=artifacts.screenshot,
         http_archive=artifacts.http_archive,
     )
-    logger.info(
+    logger.log(
+        logging.ERROR if snapshot.error is not None else logging.INFO,
         "Captured %s id=%s: status=%s http_archive=%s error=%s",
         snapshot.url,
         snapshot.id,

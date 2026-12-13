@@ -14,27 +14,38 @@ logger = logging.getLogger(__name__)
 async def capture_http_archive(
     zip_path: Path, url: str, storage: Storage, download: DownloadedBody | None = None
 ) -> dict | None:
-    """Store HAR bodies and any *download* as artifacts, rewriting ``_file`` names;
-    return the manifest."""
+    """Store attached HAR bodies and any *download*, rewriting ``_file`` paths.
+
+    Return the manifest, or None if the archive lacks a referenced file or manifest.
+    """
     with zipfile.ZipFile(zip_path) as archive:
         if "har.har" not in archive.namelist():
             logger.warning("No har.har manifest in %s", zip_path)
             return None
         manifest = json.loads(archive.read("har.har"))
-        recorded = set(archive.namelist())
-
-        if download is not None:
-            await _inject_download(manifest, download, url, storage)
 
         for entry in manifest["log"]["entries"]:
-            content = entry["response"]["content"]
-            file_name = content.get("_file")
-            if not file_name or file_name not in recorded:
-                continue
-            data = archive.read(file_name)
-            content["_file"] = await storage.put_artifact(
-                data, Path(file_name).suffix, url
-            )
+            for body in (
+                entry["request"].get("postData", {}),
+                entry["response"]["content"],
+            ):
+                if "_file" not in body:
+                    continue
+                file_name = body["_file"]
+                try:
+                    data = archive.read(file_name)
+                except KeyError:
+                    logger.warning(
+                        "Missing HAR attachment %r in %s", file_name, zip_path
+                    )
+                    return None
+                body["_file"] = await storage.put_artifact(
+                    data, Path(file_name).suffix, url
+                )
+
+    # The injected path points directly to storage, not to an archive member.
+    if download is not None:
+        await _inject_download(manifest, download, url, storage)
 
     return manifest
 

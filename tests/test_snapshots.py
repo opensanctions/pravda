@@ -20,7 +20,6 @@ def _snapshot() -> Snapshot:
         http_status=200,
         error=None,
         rendered_html="bbb.html",
-        screenshot="ccc.png",
         http_archive=None,
     )
 

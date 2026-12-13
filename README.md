@@ -1,10 +1,15 @@
 # Pravda
 
-Pravda is a Python library for durable web evidence capture. It drives a
-remote Playwright browser to capture rendered HTML, full-page screenshots,
-and HAR recordings with response bodies, written content-addressed to any
-fsspec-compatible backend. Captures return immutable `Snapshot` values;
-persisting them is the application's policy.
+Give Pravda a URL and get a durable snapshot back. For most pages, you
+don't need to write any browser automation code.
+
+Pravda handles navigation, JavaScript rendering, downloads and evidence
+storage. If a site needs a specific interaction, like clicking “Show all”,
+you can supply a Playwright callback. Pravda still records the session,
+stores the artifacts and cleans up.
+
+Your application chooses what to capture, decides whether the evidence is
+sufficient and saves the `Snapshot` values it needs.
 
 - **Browser**: a remote Playwright Chromium WebSocket endpoint.
 - **Storage**: any fsspec URL (`./data`, `s3://bucket`, `gs://bucket`, …).
@@ -34,10 +39,16 @@ snapshot = await pravda.capture("https://example.com")
 print(snapshot.id, snapshot.http_status, snapshot.rendered_html)
 ```
 
-`capture()` returns a `Snapshot` with client-minted `id` and `captured_at`;
-artifact fields are storage-relative paths, read back with
-`storage.read_artifact(path)`. A failed capture is returned with `error`
-set, not raised.
+Each `Snapshot` has an `id` and `captured_at`. A page can time out and
+still yield useful evidence, so check the artifact you need directly:
+
+```python
+if snapshot.rendered_html is not None:
+    html = await storage.read_artifact(snapshot.rendered_html)
+```
+
+Navigation errors are recorded in `snapshot.error`. Browser setup and
+storage failures raise exceptions.
 
 ## Configuration
 
@@ -48,25 +59,24 @@ set, not raised.
 
 ## Usage
 
-### Capture a page
+### Interact with a site before capture
 
-By default Pravda navigates, waits for `load`, and captures. For custom
-navigation or interaction, pass an async `drive(page, url)` callback:
+Use `drive` when a site needs an action before the content you want is
+available. The callback receives a fresh Playwright page and takes over
+navigation. Return when the page is ready to capture.
 
 ```python
 async def drive(page, url):
-    await page.goto(url, wait_until="commit")
-    await page.wait_for_selector(".results")
+    await page.goto(url)
+    await page.get_by_role("button", name="Show all").click()
 
 
-snapshot = await pravda.capture("https://example.com", drive=drive)
+snapshot = await pravda.capture(roster_url, drive=drive)
 ```
 
-The callback owns navigation; Pravda owns capture and cleanup. Playwright
-errors from `drive` are returned as failed snapshots; other exceptions
-propagate and capture nothing. Viewer-handled downloads
-(e.g. PDFs) surface in `drive` as Playwright's `Download is starting`;
-Pravda recovers the body into the HAR.
+Playwright errors from `drive` are returned as failed snapshots; other
+exceptions propagate. For direct downloads such as PDFs, prefer the default
+`capture(url)`, which stores the downloaded body in the HTTP archive (HAR).
 
 ### Derive standalone HTML
 
@@ -81,9 +91,14 @@ no browser, so it works in any process. Requires the `unmhtml` extra.
 
 ## Storage
 
-Artifacts are content-addressed files under the captured page's hostname
-(`example.com/<sha1>.html`). The `Snapshot` records each artifact's path:
-`rendered_html`, `screenshot`, and every HAR `response.content._file`.
+Pravda stores rendered HTML and attached HAR request and response bodies
+as content-addressed files under the captured page's hostname
+(`example.com/<sha1>.html`). Their storage-relative paths are in
+`snapshot.rendered_html` and the HAR entries' `request.postData._file`
+and `response.content._file`.
+
+Keep snapshots and artifacts private. Requests can contain cookies,
+credentials and submitted form data.
 
 ## Development
 

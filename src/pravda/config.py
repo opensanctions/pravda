@@ -7,19 +7,20 @@ from dataclasses import dataclass
 class Timeouts:
     """Wall-clock budgets for one capture attempt, in seconds.
 
-    Expiry never raises: it fails the snapshot, or drops the artifact
-    it bounded.
+    Expiry fails the snapshot or drops the artifact it bounded.
+    Browser setup has a separate infrastructure timeout; storage is not timed.
 
-        snapshot: One wall-clock bound over the whole target-facing capture.
+        snapshot: One wall-clock bound over page capture and recording close.
         nav: Reaching the first commit of the target URL.
         load: The document's ``load`` event after commit.
         drive: The caller-provided drive callback.
         download: Waiting for the target's download, then saving it.
-        dom_capture: Waiting for the DOM to settle, then reading it.
-        dom_settle_quiet: How long the DOM must stay mutation-free before
-            capture; a duration, not a ceiling.
-        screenshot: The full-page screenshot.
-        close: Closing the recording context, which finalizes its recording.
+        dom_capture: Combined budget for best-effort settling and reading the
+            DOM, with time reserved for the read even if mutations continue.
+        dom_settle_quiet: Desired mutation-free duration. The DOM is read
+            even if the settling window expires before it goes quiet.
+        close: Additional cap on closing the recording context to finalize
+            its recording, within the snapshot budget.
     """
 
     snapshot: float = 240.0
@@ -29,5 +30,4 @@ class Timeouts:
     download: float = 15.0
     dom_capture: float = 10.0
     dom_settle_quiet: float = 0.5
-    screenshot: float = 15.0
     close: float = 30.0

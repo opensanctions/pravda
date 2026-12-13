@@ -5,7 +5,7 @@ import os
 from dataclasses import replace
 
 import pytest
-from playwright.async_api import BrowserContext, BrowserType
+from playwright.async_api import BrowserContext, BrowserType, Page
 
 import pravda.pravda as pravda_module
 from pravda import InfrastructureError, Pravda, Timeouts
@@ -74,6 +74,25 @@ async def test_setup_timeout_propagates(storage, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_dom_read_timeout_preserves_http_archive(storage, monkeypatch):
+    """The original response remains readable even when the DOM read stalls."""
+    pravda = _pravda(storage, dom_capture=0.5)
+
+    async def slow_content(self):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(Page, "content", slow_content)
+    snapshot = await pravda.capture("https://example.com", drive=_drive_example)
+
+    assert snapshot.http_status == 200
+    assert snapshot.error is None
+    assert snapshot.rendered_html is None
+    entry = snapshot.http_archive["log"]["entries"][0]
+    body = await storage.read_artifact(entry["response"]["content"]["_file"])
+    assert b"Hello from Pravda" in body
+
+
+@pytest.mark.asyncio
 async def test_context_close_timeout_returns_failed_snapshot(storage, monkeypatch):
     pravda = _pravda(storage, close=0.2)
 
@@ -85,6 +104,25 @@ async def test_context_close_timeout_returns_failed_snapshot(storage, monkeypatc
 
     assert "context close" in snapshot.error
     assert snapshot.http_status is None
+    assert snapshot.http_archive is None
+
+
+@pytest.mark.asyncio
+async def test_capture_wall_clock_timeout_includes_close(storage, monkeypatch):
+    pravda = _pravda(storage, snapshot=1, close=2)
+    close_started = asyncio.Event()
+
+    async def stalled_close(self):
+        close_started.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(BrowserContext, "close", stalled_close)
+    snapshot = await pravda.capture("https://example.com", drive=_drive_example)
+
+    assert close_started.is_set()
+    assert "wall-clock" in snapshot.error
+    assert snapshot.http_status is None
+    assert snapshot.rendered_html is None
     assert snapshot.http_archive is None
 
 

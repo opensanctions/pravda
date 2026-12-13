@@ -45,7 +45,6 @@ class CaptureResult:
     error: str | None = None
     final_url: str | None = None
     html: str | None = None
-    screenshot: bytes | None = None
     download: DownloadedBody | None = None
 
 
@@ -98,92 +97,50 @@ class _PageObserver:
 async def capture_page(page: Page, url: str, timeouts: Timeouts) -> CaptureResult:
     """Navigate to *url* and capture its status, page artifacts, or download."""
     async with _PageObserver(page) as observer:
-        navigation = await _navigate(page, url, timeouts)
-
-        downloaded: DownloadedBody | None = None
-        http_status = navigation.http_status
-        final_url = navigation.final_url
-        html = screenshot = None
-
-        if navigation.is_download:
-            download = await observer.wait_download(url, timeouts)
-            downloaded = await _save_download(download, timeouts)
-            http_status = observer.navigation_status
-            final_url = downloaded.url
-        elif navigation.http_status is not None:
-            html, screenshot = await _capture_artifacts(page, timeouts)
-
-        return CaptureResult(
-            http_status=http_status,
-            error=navigation.error,
-            final_url=final_url,
-            html=html,
-            screenshot=screenshot,
-            download=downloaded,
-        )
-
-
-@dataclass
-class _Navigation:
-    http_status: int | None
-    error: str | None
-    final_url: str | None
-    is_download: bool
-
-
-async def _navigate(page: Page, url: str, timeouts: Timeouts) -> _Navigation:
-    """Navigate to commit, retain its status, then wait for normal load."""
-    http_status: int | None = None
-    final_url: str | None = None
-    try:
-        response = await page.goto(
-            url, wait_until="commit", timeout=timeouts.nav * 1000
-        )
-        http_status = response.status
-        final_url = page.url
-        await page.wait_for_load_state("load", timeout=timeouts.load * 1000)
-        return _Navigation(
-            http_status=http_status,
-            error=None,
-            final_url=final_url,
-            is_download=False,
-        )
-    except PlaywrightError as exception:
-        if "Download is starting" in (exception.message or ""):
-            logger.info("Navigation became a download for %s", url)
-            return _Navigation(
-                http_status=None,
-                error=None,
-                final_url=page.url or url,
-                is_download=True,
+        result = CaptureResult()
+        download = None
+        try:
+            response = await page.goto(
+                url, wait_until="commit", timeout=timeouts.nav * 1000
             )
-        error = str(exception)
-        logger.warning("Navigation error for %s: %s", url, error)
-        return _Navigation(
-            http_status=http_status,
-            error=error,
-            final_url=final_url,
-            is_download=False,
-        )
+            # Keep the committed response even if the load wait fails.
+            result.http_status = response.status
+            result.final_url = page.url
+            await page.wait_for_load_state("load", timeout=timeouts.load * 1000)
+        except PlaywrightError as exception:
+            if "Download is starting" in (exception.message or ""):
+                logger.info("Navigation became a download for %s", url)
+                download = await observer.wait_download(url, timeouts)
+                result.http_status = observer.navigation_status
+                result.final_url = download.url
+            else:
+                result.error = str(exception)
+                logger.warning("Navigation error for %s: %s", url, result.error)
+
+        return await _capture_artifacts(page, timeouts, result, download)
 
 
-async def _capture_artifacts(
-    page: Page, timeouts: Timeouts
-) -> tuple[str | None, bytes | None]:
-    """Wait for the DOM to settle, then capture its HTML and screenshot."""
+async def _capture_html(page: Page, timeouts: Timeouts) -> str | None:
+    """Give the DOM time to settle, then capture its current HTML."""
     try:
         async with asyncio.timeout(timeouts.dom_capture):
+            # Reserve part of the budget for page.content() even if mutations
+            # keep resetting the quiet timer until the settle deadline.
+            settle_ms = timeouts.dom_capture * 1000 * 0.8
             # Attribute changes re-arm the quiet timer alongside structural ones:
             # late framework re-renders toggle layout classes long after load.
             await page.evaluate(
                 """
-                (quietMs) => new Promise((resolve) => {
-                    let timer = setTimeout(settled, quietMs);
+                ([quietMs, settleMs]) => new Promise((resolve) => {
+                    let quietTimer = setTimeout(finish, quietMs);
+                    const deadlineTimer = setTimeout(finish, settleMs);
                     const observer = new MutationObserver(() => {
-                        clearTimeout(timer);
-                        timer = setTimeout(settled, quietMs);
+                        clearTimeout(quietTimer);
+                        quietTimer = setTimeout(finish, quietMs);
                     });
-                    function settled() {
+                    function finish() {
+                        clearTimeout(quietTimer);
+                        clearTimeout(deadlineTimer);
                         observer.disconnect();
                         resolve();
                     }
@@ -194,63 +151,27 @@ async def _capture_artifacts(
                     });
                 })
                 """,
-                timeouts.dom_settle_quiet * 1000,
+                [timeouts.dom_settle_quiet * 1000, settle_ms],
             )
-            html = await page.content()
+            return await page.content()
     except (asyncio.TimeoutError, PlaywrightTimeout):
         logger.warning("Timeout capturing DOM content for %s", page.url)
-        html = None
     except PlaywrightError as exception:
         logger.warning("Failed to capture DOM content for %s: %s", page.url, exception)
-        html = None
-
-    # Clipping is the reliable way to cap full-page screenshots to viewport width.
-    viewport_size = page.viewport_size
-    screenshot_clip = (
-        {"x": 0, "y": 0, "width": viewport_size["width"], "height": 1 << 30}
-        if viewport_size
-        else None
-    )
-    try:
-        screenshot = await page.screenshot(
-            full_page=True,
-            clip=screenshot_clip,
-            timeout=timeouts.screenshot * 1000,
-        )
-    except PlaywrightTimeout:
-        logger.warning("Timeout capturing screenshot for %s", page.url)
-        screenshot = None
-    except PlaywrightError as exception:
-        logger.warning("Failed to capture screenshot for %s: %s", page.url, exception)
-        screenshot = None
-
-    return html, screenshot
+    return None
 
 
-async def capture_current(
+async def _capture_artifacts(
     page: Page,
-    final_url: str,
-    navigation_status: int | None,
-    download: Download | None,
     timeouts: Timeouts,
+    result: CaptureResult,
+    download: Download | None,
 ) -> CaptureResult:
-    """Capture the current page or download without navigating."""
-    downloaded: DownloadedBody | None = None
     if download is not None:
-        downloaded = await _save_download(download, timeouts)
-
-    html = screenshot = None
-    if navigation_status is not None and download is None:
-        html, screenshot = await _capture_artifacts(page, timeouts)
-
-    return CaptureResult(
-        http_status=navigation_status,
-        error=None,
-        final_url=final_url,
-        html=html,
-        screenshot=screenshot,
-        download=downloaded,
-    )
+        result.download = await _save_download(download, timeouts)
+    elif result.http_status is not None:
+        result.html = await _capture_html(page, timeouts)
+    return result
 
 
 async def capture_driven(
@@ -258,39 +179,37 @@ async def capture_driven(
 ) -> CaptureResult:
     """Run *drive*, then capture the resulting HTTP(S) page or download."""
     async with _PageObserver(page) as observer:
+        deadline = asyncio.timeout(timeouts.drive)
         try:
-            async with asyncio.timeout(timeouts.drive):
+            async with deadline:
                 await drive(page, url)
-        except asyncio.TimeoutError as error:
+        except TimeoutError as error:
+            if not deadline.expired():
+                raise
             raise DriveTimeoutError(
                 f"drive callback exceeded {timeouts.drive:g}s budget"
             ) from error
 
-        if (
-            page.url == "about:blank"
-            and observer.navigation_status is None
-            and observer.download is None
-        ):
-            raise ValueError(
-                "drive returned before navigating the page; "
-                "call page.goto(...) before returning"
-            )
-
-        if observer.download is None and page.url == "about:blank":
-            await observer.wait_download(url, timeouts)
-
         download = observer.download
-        final_url = download.url if download is not None else page.url
+        if download is None and page.url == "about:blank":
+            if observer.navigation_status is None:
+                raise ValueError(
+                    "drive returned before navigating the page; "
+                    "call page.goto(...) before returning"
+                )
+            download = await observer.wait_download(url, timeouts)
 
+        final_url = download.url if download is not None else page.url
         if not is_http_url(final_url):
             raise ValueError(
                 f"drive ended on a non-HTTP(S) URL {final_url!r}; "
                 "navigate to an http(s) URL before returning"
             )
 
-        return await capture_current(
-            page, final_url, observer.navigation_status, download, timeouts
+        result = CaptureResult(
+            http_status=observer.navigation_status, final_url=final_url
         )
+        return await _capture_artifacts(page, timeouts, result, download)
 
 
 async def _save_download(download: Download, timeouts: Timeouts) -> DownloadedBody:

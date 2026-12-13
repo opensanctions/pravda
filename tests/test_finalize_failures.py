@@ -2,7 +2,6 @@
 
 import pytest
 from playwright.async_api import BrowserContext
-from playwright.async_api import Error as PlaywrightError
 
 import pravda.pravda as pravda_module
 from pravda import Pravda
@@ -69,11 +68,6 @@ async def test_capture_har_storage_failure_propagates(pravda: Pravda, monkeypatc
     async def drive(page, url):
         await page.route(url, fulfill_html)
         await page.goto(url, wait_until="load")
-
-        async def fail_screenshot(**kwargs):
-            raise PlaywrightError("screenshot unavailable")
-
-        page.screenshot = fail_screenshot
 
     original_pipe_file = pravda._storage.fs._pipe_file
     writes = 0

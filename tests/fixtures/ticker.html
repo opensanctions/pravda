@@ -6,10 +6,9 @@
   <body>
     <main id="app">ticker</main>
     <script>
+      let tick = 0;
       setInterval(() => {
-        document
-          .getElementById("app")
-          .setAttribute("data-tick", String(Date.now()));
+        document.getElementById("app").setAttribute("data-tick", String(++tick));
       }, 100);
     </script>
   </body>
