@@ -133,6 +133,57 @@ async def test_capture_page_waits_for_dom_settle(page: Page):
 
 
 @pytest.mark.asyncio
+async def test_capture_follows_slow_navigation_during_dom_read(page: Page):
+    """The next document arrives after the first page's quiet window."""
+    start = "https://example.com/start"
+    destination = "https://example.com/roster"
+    await page.route(
+        start,
+        lambda route: route.fulfill(status=202, path=FIXTURES / "redirect.html"),
+    )
+
+    async def slow_roster(route):
+        await asyncio.sleep(0.4)
+        await route.fulfill(
+            content_type="text/html",
+            body='<main>Loading</main><script src="/roster.js"></script>',
+        )
+
+    async def slow_script(route):
+        # A quiet DOM before the new document loads is not the final roster.
+        await asyncio.sleep(0.4)
+        await route.fulfill(
+            content_type="application/javascript",
+            body="document.querySelector('main').textContent = 'final'",
+        )
+
+    await page.route(destination, slow_roster)
+    await page.route("https://example.com/roster.js", slow_script)
+    result = await capture_page(page, start, Timeouts(dom_settle_quiet=0.2))
+
+    assert result.error is None
+    assert result.final_url == destination
+    assert result.http_status == 200
+    assert ">final<" in result.html
+
+
+@pytest.mark.asyncio
+async def test_failed_follow_up_keeps_http_document_not_browser_error(page: Page):
+    start = "https://example.com/start"
+    await page.route(
+        start,
+        lambda route: route.fulfill(status=202, path=FIXTURES / "redirect.html"),
+    )
+    await page.route("https://example.com/roster", lambda route: route.abort())
+    result = await capture_page(page, start, Timeouts(dom_settle_quiet=0.2))
+
+    assert result.error is not None
+    assert result.http_status == 202
+    assert result.final_url == start
+    assert result.html is None
+
+
+@pytest.mark.asyncio
 async def test_capture_page_never_settling_dom_keeps_current_html(page: Page):
     """Continuous attribute mutations delay capture, but don't lose the HTML."""
     await page.route(

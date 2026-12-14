@@ -47,15 +47,21 @@ if snapshot.rendered_html is not None:
     html = await storage.read_artifact(snapshot.rendered_html)
 ```
 
-Navigation errors are recorded in `snapshot.error`. Browser setup and
-storage failures raise exceptions.
+If the page reloads or redirects while its DOM settles, Pravda follows the
+new document within the same DOM capture budget. `snapshot.final_url` and
+`snapshot.http_status` describe the captured page, not the initial response.
+Navigation and HTML capture failures are recorded in `snapshot.error`.
+The HTTP archive can still be available when rendered HTML is missing.
+Browser setup and storage failures raise exceptions.
 
 ## Configuration
 
 `Pravda(browser_ws_url, storage, *, timeouts)`:
 
-- `timeouts` — wall-clock budgets bounding one capture attempt. Defaults
-  are sensible; see the `Timeouts` docstring.
+- `timeouts` — wall-clock budgets bounding one capture attempt. By default,
+  Pravda allows 30 seconds for initial navigation, 60 seconds for page load
+  and 60 seconds each to detect and save a download. The overall 240-second
+  limit includes recording close. See `Timeouts` for the other budgets.
 
 ## Usage
 

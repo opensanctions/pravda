@@ -6,6 +6,7 @@ from dataclasses import replace
 
 import pytest
 from playwright.async_api import BrowserContext, BrowserType, Page
+from playwright.async_api import Error as PlaywrightError
 
 import pravda.pravda as pravda_module
 from pravda import InfrastructureError, Pravda, Timeouts
@@ -74,18 +75,21 @@ async def test_setup_timeout_propagates(storage, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_dom_read_timeout_preserves_http_archive(storage, monkeypatch):
-    """The original response remains readable even when the DOM read stalls."""
+@pytest.mark.parametrize("failure", ["timeout", "read failed"])
+async def test_dom_read_failure_preserves_http_archive(storage, monkeypatch, failure):
+    """The original response remains readable even when the DOM read fails."""
     pravda = _pravda(storage, dom_capture=0.5)
 
-    async def slow_content(self):
-        await asyncio.sleep(5)
+    async def failing_content(self):
+        if failure == "timeout":
+            await asyncio.sleep(5)
+        raise PlaywrightError(failure)
 
-    monkeypatch.setattr(Page, "content", slow_content)
+    monkeypatch.setattr(Page, "content", failing_content)
     snapshot = await pravda.capture("https://example.com", drive=_drive_example)
 
     assert snapshot.http_status == 200
-    assert snapshot.error is None
+    assert failure in snapshot.error.lower()
     assert snapshot.rendered_html is None
     entry = snapshot.http_archive["log"]["entries"][0]
     body = await storage.read_artifact(entry["response"]["content"]["_file"])

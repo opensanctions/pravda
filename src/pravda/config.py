@@ -7,7 +7,7 @@ from dataclasses import dataclass
 class Timeouts:
     """Wall-clock budgets for one capture attempt, in seconds.
 
-    Expiry fails the snapshot or drops the artifact it bounded.
+    A failed capture can still retain partial evidence.
     Browser setup has a separate infrastructure timeout; storage is not timed.
 
         snapshot: One wall-clock bound over page capture and recording close.
@@ -24,10 +24,10 @@ class Timeouts:
     """
 
     snapshot: float = 240.0
-    nav: float = 10.0
-    load: float = 30.0
+    nav: float = 30.0
+    load: float = 60.0
     drive: float = 60.0
-    download: float = 15.0
+    download: float = 60.0
     dom_capture: float = 10.0
     dom_settle_quiet: float = 0.5
     close: float = 30.0

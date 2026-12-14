@@ -45,6 +45,37 @@ async def test_capture_drive_navigates_and_captures(pravda: Pravda, storage):
 
 
 @pytest.mark.asyncio
+async def test_capture_reload_keeps_new_document_and_recording(pravda: Pravda, storage):
+    """A reload can replace the execution context without changing the URL."""
+    url = "https://example.com/roster"
+
+    async def drive(page, url):
+        await page.route(url, fulfill_html)
+        await page.route(
+            url,
+            lambda route: route.fulfill(
+                status=203,
+                content_type="text/html",
+                body="<body onload='setTimeout(() => location.reload(), 20)'>",
+            ),
+            times=1,
+        )
+        await page.goto(url)
+
+    snapshot = await pravda.capture(url, drive=drive)
+
+    assert snapshot.error is None
+    assert snapshot.final_url == url
+    assert snapshot.http_status == 200
+    assert b"Hello from Pravda" in await storage.read_artifact(snapshot.rendered_html)
+    entries = snapshot.http_archive["log"]["entries"]
+    responses = [e["response"] for e in entries if e["request"]["url"] == url]
+    assert [r["status"] for r in responses] == [203, 200]
+    body = await storage.read_artifact(responses[1]["content"]["_file"])
+    assert b"Hello from Pravda" in body
+
+
+@pytest.mark.asyncio
 async def test_derive_standalone_html_inlines_and_sanitizes(pravda: Pravda, storage):
     """snapshot.derive_standalone_html() inlines and sanitizes the page's resources."""
 

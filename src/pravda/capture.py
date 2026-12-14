@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
-from playwright.async_api import Download, Page
+from playwright.async_api import Download, Frame, Page, Response
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeout
 
@@ -59,29 +59,42 @@ class _PageObserver:
         self._page = page
         self._main_frame = page.main_frame
         self._download_seen = asyncio.Event()
-        self.navigation_status: int | None = None
+        self.navigation: Response | None = None
+        self.document: Response | None = None
         self.download: Download | None = None
 
     async def __aenter__(self) -> "_PageObserver":
         self._page.on("download", self._on_download)
         self._page.on("response", self._on_response)
+        self._page.on("framenavigated", self._on_commit)
         return self
 
     async def __aexit__(self, *exc_info: object) -> None:
         self._page.remove_listener("download", self._on_download)
         self._page.remove_listener("response", self._on_response)
+        self._page.remove_listener("framenavigated", self._on_commit)
 
     def _on_download(self, download: Download) -> None:
         if self.download is None:
             self.download = download
             self._download_seen.set()
 
-    def _on_response(self, response) -> None:
+    def _on_response(self, response: Response) -> None:
         if (
             response.request.is_navigation_request()
             and response.frame is self._main_frame
         ):
-            self.navigation_status = response.status
+            self.navigation = response
+
+    def _on_commit(self, frame: Frame) -> None:
+        # A download or 204 need not commit. History changes also emit this
+        # event, so only associate a response with its own document URL.
+        if (
+            frame is self._main_frame
+            and self.navigation is not None
+            and self.navigation.url == frame.url.partition("#")[0]
+        ):
+            self.document = self.navigation
 
     async def wait_download(self, url: str, timeouts: Timeouts) -> Download:
         """Wait up to the download budget for the first download."""
@@ -97,81 +110,125 @@ class _PageObserver:
 async def capture_page(page: Page, url: str, timeouts: Timeouts) -> CaptureResult:
     """Navigate to *url* and capture its status, page artifacts, or download."""
     async with _PageObserver(page) as observer:
-        result = CaptureResult()
+        error = None
         download = None
         try:
-            response = await page.goto(
-                url, wait_until="commit", timeout=timeouts.nav * 1000
-            )
-            # Keep the committed response even if the load wait fails.
-            result.http_status = response.status
-            result.final_url = page.url
+            await page.goto(url, wait_until="commit", timeout=timeouts.nav * 1000)
             await page.wait_for_load_state("load", timeout=timeouts.load * 1000)
         except PlaywrightError as exception:
             if "Download is starting" in (exception.message or ""):
                 logger.info("Navigation became a download for %s", url)
                 download = await observer.wait_download(url, timeouts)
-                result.http_status = observer.navigation_status
-                result.final_url = download.url
             else:
-                result.error = str(exception)
-                logger.warning("Navigation error for %s: %s", url, result.error)
+                error = str(exception)
+                logger.warning("Navigation error for %s: %s", url, error)
 
-        return await _capture_artifacts(page, timeouts, result, download)
+        return await _capture_artifacts(page, observer, timeouts, download, error)
 
 
-async def _capture_html(page: Page, timeouts: Timeouts) -> str | None:
-    """Give the DOM time to settle, then capture its current HTML."""
-    try:
-        async with asyncio.timeout(timeouts.dom_capture):
-            # Reserve part of the budget for page.content() even if mutations
-            # keep resetting the quiet timer until the settle deadline.
-            settle_ms = timeouts.dom_capture * 1000 * 0.8
-            # Attribute changes re-arm the quiet timer alongside structural ones:
-            # late framework re-renders toggle layout classes long after load.
-            await page.evaluate(
-                """
-                ([quietMs, settleMs]) => new Promise((resolve) => {
-                    let quietTimer = setTimeout(finish, quietMs);
-                    const deadlineTimer = setTimeout(finish, settleMs);
-                    const observer = new MutationObserver(() => {
-                        clearTimeout(quietTimer);
-                        quietTimer = setTimeout(finish, quietMs);
-                    });
-                    function finish() {
-                        clearTimeout(quietTimer);
-                        clearTimeout(deadlineTimer);
-                        observer.disconnect();
-                        resolve();
-                    }
-                    observer.observe(document, {
-                        childList: true,
-                        subtree: true,
-                        attributes: true,
-                    });
-                })
-                """,
-                [timeouts.dom_settle_quiet * 1000, settle_ms],
-            )
-            return await page.content()
-    except (asyncio.TimeoutError, PlaywrightTimeout):
-        logger.warning("Timeout capturing DOM content for %s", page.url)
-    except PlaywrightError as exception:
-        logger.warning("Failed to capture DOM content for %s: %s", page.url, exception)
-    return None
+# Playwright reinstalls this predicate if navigation destroys its context.
+# A replacement document may be quiet while its scripts are still loading.
+_DOM_QUIET = """
+([quietMs, waitForLoad]) => {
+    if (waitForLoad && document.readyState !== "complete") return false;
+    return new Promise(resolve => {
+        let timer;
+        const observer = new MutationObserver(reset);
+        function reset() {
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+                observer.disconnect();
+                resolve(true);
+            }, quietMs);
+        }
+        observer.observe(document, {
+            childList: true, subtree: true, attributes: true,
+        });
+        reset();
+    });
+}
+"""
+
+
+async def _capture_html(
+    page: Page, observer: _PageObserver, timeouts: Timeouts, *, wait_for_load: bool
+) -> str:
+    """Follow document replacements without restarting the DOM budget."""
+    loop = asyncio.get_running_loop()
+    # Reserve time for the read even if the DOM never goes quiet.
+    settle_until = loop.time() + timeouts.dom_capture * 0.8
+    async with asyncio.timeout(timeouts.dom_capture):
+        while True:
+            response = observer.navigation
+            remaining = settle_until - loop.time()
+            if remaining > 0:
+                try:
+                    handle = await page.wait_for_function(
+                        _DOM_QUIET,
+                        arg=[timeouts.dom_settle_quiet * 1000, wait_for_load],
+                        timeout=remaining * 1000,
+                    )
+                    await handle.dispose()
+                except PlaywrightTimeout:
+                    pass  # The current DOM is still useful.
+
+            # A slow navigation can commit during content() itself. Compare
+            # responses, not URLs: a reload can replace the same URL.
+            document = observer.document
+            try:
+                html = await page.content()
+            except PlaywrightError:
+                if observer.navigation is response:
+                    raise
+            else:
+                if observer.document is document:
+                    return html
 
 
 async def _capture_artifacts(
     page: Page,
+    observer: _PageObserver,
     timeouts: Timeouts,
-    result: CaptureResult,
     download: Download | None,
+    error: str | None = None,
 ) -> CaptureResult:
     if download is not None:
-        result.download = await _save_download(download, timeouts)
-    elif result.http_status is not None:
-        result.html = await _capture_html(page, timeouts)
-    return result
+        return CaptureResult(
+            http_status=observer.navigation.status if observer.navigation else None,
+            final_url=download.url,
+            download=await _save_download(download, timeouts),
+        )
+    if observer.document is None:
+        return CaptureResult(error=error or "No HTTP document committed")
+
+    html = None
+    try:
+        # If load already timed out, settle the partial page as it stands.
+        html = await _capture_html(
+            page, observer, timeouts, wait_for_load=error is None
+        )
+    except (TimeoutError, PlaywrightError) as exception:
+        failure = (
+            f"DOM capture timeout after {timeouts.dom_capture:g}s"
+            if isinstance(exception, TimeoutError)
+            else f"Failed to capture DOM content: {exception}"
+        )
+        error = f"{error}\n{failure}" if error else failure
+
+    # A failed follow-up navigation can leave Chromium on an internal error
+    # page. Keep the last HTTP response and HAR, not the browser's error DOM.
+    if not is_http_url(page.url):
+        return CaptureResult(
+            http_status=observer.document.status,
+            final_url=observer.document.url,
+            error=error or f"Navigation left the HTTP document for {page.url}",
+        )
+    return CaptureResult(
+        http_status=observer.document.status,
+        final_url=page.url,
+        html=html,
+        error=error,
+    )
 
 
 async def capture_driven(
@@ -192,7 +249,7 @@ async def capture_driven(
 
         download = observer.download
         if download is None and page.url == "about:blank":
-            if observer.navigation_status is None:
+            if observer.navigation is None:
                 raise ValueError(
                     "drive returned before navigating the page; "
                     "call page.goto(...) before returning"
@@ -206,10 +263,7 @@ async def capture_driven(
                 "navigate to an http(s) URL before returning"
             )
 
-        result = CaptureResult(
-            http_status=observer.navigation_status, final_url=final_url
-        )
-        return await _capture_artifacts(page, timeouts, result, download)
+        return await _capture_artifacts(page, observer, timeouts, download)
 
 
 async def _save_download(download: Download, timeouts: Timeouts) -> DownloadedBody:
