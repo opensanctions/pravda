@@ -75,3 +75,10 @@ class Storage:
     async def read_artifact(self, path: str) -> bytes:
         """Return the bytes of the artifact at storage-relative *path*."""
         return await self.fs._cat_file(os.path.join(self.base_path, path))
+
+    async def _read_artifacts(self, paths: list[str]) -> dict[str, bytes]:
+        """Batch whole-file reads without interpreting artifact paths as globs."""
+        unique = list(dict.fromkeys(paths))
+        files = [os.path.join(self.base_path, path) for path in unique]
+        data = await self.fs._cat_ranges(files, None, None, on_error="raise")
+        return dict(zip(unique, data, strict=True))

@@ -58,26 +58,26 @@ class _PageObserver:
     def __init__(self, page: Page) -> None:
         self._page = page
         self._main_frame = page.main_frame
-        self._download_seen = asyncio.Event()
+        self.download: asyncio.Future[Download] = (
+            asyncio.get_running_loop().create_future()
+        )
         self.navigation: Response | None = None
         self.document: Response | None = None
-        self.download: Download | None = None
 
     async def __aenter__(self) -> "_PageObserver":
-        self._page.on("download", self._on_download)
+        self._page.once("download", self._on_download)
         self._page.on("response", self._on_response)
         self._page.on("framenavigated", self._on_commit)
         return self
 
     async def __aexit__(self, *exc_info: object) -> None:
-        self._page.remove_listener("download", self._on_download)
+        if not self.download.done():
+            self._page.remove_listener("download", self._on_download)
         self._page.remove_listener("response", self._on_response)
         self._page.remove_listener("framenavigated", self._on_commit)
 
     def _on_download(self, download: Download) -> None:
-        if self.download is None:
-            self.download = download
-            self._download_seen.set()
+        self.download.set_result(download)
 
     def _on_response(self, response: Response) -> None:
         if (
@@ -100,11 +100,10 @@ class _PageObserver:
         """Wait up to the download budget for the first download."""
         try:
             async with asyncio.timeout(timeouts.download):
-                await self._download_seen.wait()
-        except asyncio.TimeoutError as error:
+                # A timeout must leave the unfired listener removable on exit.
+                return await asyncio.shield(self.download)
+        except TimeoutError as error:
             raise PlaywrightError(f"Download event did not fire for {url}") from error
-        assert self.download is not None
-        return self.download
 
 
 async def capture_page(page: Page, url: str, timeouts: Timeouts) -> CaptureResult:
@@ -193,8 +192,8 @@ async def _capture_artifacts(
     error: str | None = None,
 ) -> CaptureResult:
     if download is not None:
+        # The matching HAR entry supplies the status, not the last navigation.
         return CaptureResult(
-            http_status=observer.navigation.status if observer.navigation else None,
             final_url=download.url,
             download=await _save_download(download, timeouts),
         )
@@ -247,7 +246,7 @@ async def capture_driven(
                 f"drive callback exceeded {timeouts.drive:g}s budget"
             ) from error
 
-        download = observer.download
+        download = observer.download.result() if observer.download.done() else None
         if download is None and page.url == "about:blank":
             if observer.navigation is None:
                 raise ValueError(

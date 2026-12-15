@@ -54,19 +54,23 @@ class Snapshot:
                 "derive_standalone_html requires the unmhtml extra: "
                 "install pravda[unmhtml]"
             ) from error
-        resources = {}
+        bodies = []
+        paths = [self.rendered_html]
         for entry in self.http_archive["log"]["entries"]:
             content = entry["response"]["content"]
-            file_name = content.get("_file")
-            if not file_name:
-                continue
+            if content.get("_file"):
+                paths.append(content["_file"])
+                bodies.append((entry["request"]["url"], content))
+
+        artifacts = await storage._read_artifacts(paths)
+        resources = {}
+        for url, content in bodies:
             # A HAR MIME type may carry parameters ("text/css; charset=utf-8")
             # that would corrupt the data URIs built from it.
             mime_type = content.get("mimeType", "").partition(";")[0].strip()
-            data = await storage.read_artifact(file_name)
-            resources[entry["request"]["url"]] = Resource(data, mime_type or None)
+            resources[url] = Resource(artifacts[content["_file"]], mime_type or None)
 
-        html = (await storage.read_artifact(self.rendered_html)).decode()
+        html = artifacts[self.rendered_html].decode()
         document = Document(html=html, resources=resources, base_url=self.final_url)
         standalone = await asyncio.to_thread(to_standalone_html, document)
         return await storage.put_artifact(standalone.encode(), "html", self.final_url)

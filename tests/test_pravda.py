@@ -1,5 +1,7 @@
 """End-to-end tests for ``Pravda.capture`` against the test browser."""
 
+from pathlib import Path
+
 import pytest
 
 from pravda import Pravda
@@ -116,6 +118,20 @@ async def test_derive_standalone_html_inlines_and_sanitizes(pravda: Pravda, stor
     assert "background-color: teal" in html
     assert "data:image/png;base64," in html
     assert "<script" not in html
+
+
+@pytest.mark.asyncio
+async def test_derive_standalone_html_propagates_missing_body(pravda: Pravda, storage):
+    async def drive(page, url):
+        await page.route(url, fulfill_html)
+        await page.goto(url)
+
+    snapshot = await pravda.capture("https://example.com/", drive=drive)
+    body = snapshot.http_archive["log"]["entries"][0]["response"]["content"]["_file"]
+    (Path(storage.base_path) / body).unlink()
+
+    with pytest.raises(FileNotFoundError):
+        await snapshot.derive_standalone_html(storage)
 
 
 @pytest.mark.asyncio

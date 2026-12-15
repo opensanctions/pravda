@@ -14,7 +14,10 @@ is sufficient and persist the snapshots they need.
 ## Principles
 
 - Keep the public API small. Prefer reliable defaults over new configuration.
-- Use Playwright and fsspec directly where they already provide the behavior we need.
+- Prefer upstream ownership. Implement only what’s specific to Pravda. Use
+  Playwright and fsspec directly rather than duplicating their behavior.
+  For example, Pravda decides which artifacts to read; fsspec handles batching
+  and concurrency. Investigate upstream defects before adding workarounds.
 - Preserve useful evidence when part of a capture fails.
 - Prefer direct code over abstractions made for hypothetical reuse.
 - This is an early-stage project: do not preserve compatibility or add fallback behavior without a current need.
@@ -48,6 +51,9 @@ snapshot's stored evidence by the async method
 When the browser endpoint sends viewer-handled responses such as PDFs as downloads (`AlwaysOpenPdfExternally`), capture code must recover the download bytes and associate them with the matching HAR entry as `content._file`; do not introduce a separate PDF artifact model.
 
 ## Testing
+
+Trust upstream to test its documented behavior. Test what Pravda decides
+at the dependency boundary, not whether a library keeps its promises.
 
 - Run against the configured browser endpoint; do not use the public internet.
 - Use Playwright `page.route()` and files in `tests/fixtures/` for web content.

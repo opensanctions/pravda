@@ -6,7 +6,7 @@ from playwright.async_api import BrowserContext
 import pravda.pravda as pravda_module
 from pravda import Pravda
 from pravda.capture import capture_page
-from tests.helpers import fulfill_html
+from tests.helpers import FIXTURES, fulfill_html
 
 
 async def _record_example(browser, tmp_path, timeouts):
@@ -62,24 +62,24 @@ async def test_missing_http_archive_fails_finalization(
 
 
 @pytest.mark.asyncio
-async def test_capture_har_storage_failure_propagates(pravda: Pravda, monkeypatch):
+async def test_capture_har_storage_failure_propagates(
+    pravda: Pravda, storage, monkeypatch
+):
     """A storage failure during HAR processing propagates."""
 
     async def drive(page, url):
         await page.route(url, fulfill_html)
         await page.goto(url, wait_until="load")
 
-    original_pipe_file = pravda._storage.fs._pipe_file
-    writes = 0
+    original_pipe_file = storage.fs._pipe_file
+    response_body = (FIXTURES / "example.html").read_bytes()
 
     async def fail_har_pipe_file(path, value, **kwargs):
-        nonlocal writes
-        writes += 1
-        if writes > 1:
+        if value == response_body:
             raise OSError("storage backend down")
         await original_pipe_file(path, value, **kwargs)
 
-    monkeypatch.setattr(pravda._storage.fs, "_pipe_file", fail_har_pipe_file)
+    monkeypatch.setattr(storage.fs, "_pipe_file", fail_har_pipe_file)
 
     with pytest.raises(OSError, match="storage backend down"):
         await pravda.capture("https://example.com", drive=drive)

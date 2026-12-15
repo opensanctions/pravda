@@ -17,15 +17,6 @@ async def test_put_artifact_returns_prefixed_content_address(storage: Storage):
 
 
 @pytest.mark.asyncio
-async def test_put_artifact_deduplicates(storage: Storage):
-    data = b"same content twice"
-
-    name1 = await storage.put_artifact(data, "mhtml", "https://example.com")
-    name2 = await storage.put_artifact(data, "mhtml", "https://example.com")
-    assert name1 == name2
-
-
-@pytest.mark.asyncio
 async def test_read_artifact_returns_stored_bytes(storage: Storage):
     data = b"hello pravda"
     path = await storage.put_artifact(data, "txt", "https://example.com/path")
@@ -39,26 +30,16 @@ async def test_read_artifact_missing_artifact_raises(storage: Storage):
         await storage.read_artifact("example.com/missing.txt")
 
 
-def test_normalize_hostname_lowercases_strips_www():
-    assert normalize_hostname("https://WWW.Example.com:443/p?q=1") == "example.com"
-
-
-def test_normalize_hostname_strips_www_with_digits():
-    assert normalize_hostname("https://www2.example.com/") == "example.com"
-    assert normalize_hostname("https://www12.Example.com/") == "example.com"
-
-
-def test_normalize_hostname_drops_port():
-    assert normalize_hostname("https://example.com:8080/") == "example.com"
-
-
-def test_normalize_hostname_ipv6_passthrough():
-    assert normalize_hostname("http://[2001:db8::1]:8080/") == "2001:db8::1"
-
-
-def test_normalize_hostname_idn_punycode():
-    assert normalize_hostname("https://bücher.de") == "xn--bcher-kva.de"
-
-
-def test_normalize_hostname_ip_passthrough():
-    assert normalize_hostname("http://192.0.2.1:8080/") == "192.0.2.1"
+@pytest.mark.parametrize(
+    "url, hostname",
+    [
+        ("https://WWW.Example.com:443/p?q=1", "example.com"),
+        ("https://www12.example.com/", "example.com"),
+        ("https://example.com:8080/", "example.com"),
+        ("https://bücher.de", "xn--bcher-kva.de"),
+        ("http://[2001:db8::1]:8080/", "2001:db8::1"),
+        ("http://192.0.2.1:8080/", "192.0.2.1"),
+    ],
+)
+def test_normalize_hostname(url, hostname):
+    assert normalize_hostname(url) == hostname

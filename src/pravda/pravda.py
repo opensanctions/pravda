@@ -20,7 +20,7 @@ from pravda.capture import (
     is_http_url,
 )
 from pravda.config import Timeouts
-from pravda.http_archive import capture_http_archive
+from pravda.http_archive import capture_http_archive, store_download
 from pravda.snapshots import Snapshot
 from pravda.storage import Storage
 
@@ -68,7 +68,7 @@ async def _store_artifacts(
     result: CaptureResult, http_archive_path: Path, storage: Storage
 ) -> StoredArtifacts:
     """Store captured evidence; the context must be closed so its HAR is flushed."""
-    if result.http_status is None:
+    if result.final_url is None:
         return StoredArtifacts()
     if not http_archive_path.exists():
         raise _FinalizationError(
@@ -82,10 +82,16 @@ async def _store_artifacts(
         )
 
     http_archive = await capture_http_archive(
-        http_archive_path, result.final_url, storage, download=result.download
+        http_archive_path, result.final_url, storage
     )
     if http_archive is None:
         raise _FinalizationError("browser context produced an invalid HTTP archive")
+    if result.download is not None:
+        result.http_status = await store_download(
+            http_archive, result.download, storage
+        )
+        if result.http_status is None:
+            result.error = "No matching HAR response for download"
 
     return StoredArtifacts(rendered_html=rendered_html, http_archive=http_archive)
 

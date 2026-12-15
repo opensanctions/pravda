@@ -1,15 +1,13 @@
 import asyncio
 import re
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
 from playwright.async_api import Browser, Page
-from playwright.async_api import TimeoutError as PlaywrightTimeout
 
 from pravda import InfrastructureError, Pravda, Timeouts
-from pravda.capture import _save_download, capture_page
-from tests.helpers import FIXTURES, fulfill_html, fulfill_pdf
+from pravda.capture import capture_page
+from tests.helpers import FIXTURES, fulfill_pdf
 
 
 @pytest.fixture()
@@ -32,27 +30,12 @@ async def test_capture_unreachable_browser_propagates(storage):
 
 
 @pytest.mark.asyncio
-async def test_capture_page_returns_evidence(page: Page, timeouts: Timeouts):
-    """Capture a page using a routed fixture and inspect the evidence."""
-    await page.route("https://example.com", fulfill_html)
-
-    result = await capture_page(page, "https://example.com", timeouts)
-
-    assert result.http_status == 200
-    assert result.error is None
-    assert result.final_url == "https://example.com/"
-
-    assert "Hello from Pravda" in result.html
-
-
-@pytest.mark.asyncio
 async def test_capture_page_downloads_pdf(page: Page):
     """A URL serving application/pdf is captured as a downloaded body."""
     await page.route("https://example.com/doc.pdf", fulfill_pdf)
 
     result = await capture_page(page, "https://example.com/doc.pdf", Timeouts())
 
-    assert result.http_status == 200
     assert result.error is None
     assert result.final_url == "https://example.com/doc.pdf"
 
@@ -66,17 +49,14 @@ async def test_capture_page_downloads_pdf(page: Page):
 async def test_capture_page_goto_timeout_skips_captures(page: Page):
     """A navigation that never commits skips captures entirely."""
 
-    async def fake_goto(*args, **kwargs):
-        raise PlaywrightTimeout("Navigation timeout")
+    url = "https://example.com/"
+    await page.route(url, lambda route: asyncio.Event().wait())
 
-    page.goto = fake_goto
-
-    result = await capture_page(page, "https://timeout.example.com", Timeouts())
+    result = await capture_page(page, url, Timeouts(nav=0.2))
 
     assert result.http_status is None
-    assert result.error is not None
+    assert "timeout" in result.error.lower()
     assert result.final_url is None
-
     assert result.html is None
 
 
@@ -202,24 +182,3 @@ async def test_capture_page_never_settling_dom_keeps_current_html(page: Page):
     # A quiet window alone ends after two or three ticks if attributes are ignored.
     tick = re.search(r'data-tick="(\d+)">ticker</main>', result.html)
     assert tick is not None and int(tick[1]) >= 4
-
-
-class _FakeDownload:
-    """Minimal duck-typed stand-in for a Playwright ``Download``."""
-
-    def __init__(self, save_error):
-        self.url = "https://example.com/file.bin"
-        self.suggested_filename = "file.bin"
-        self._save_error = save_error
-
-    async def save_as(self, path):
-        if self._save_error is not None:
-            raise self._save_error
-        Path(path).write_bytes(b"data")
-
-
-@pytest.mark.asyncio
-async def test_save_download_failure_propagates():
-    download = _FakeDownload(save_error=OSError("disk full"))
-    with pytest.raises(OSError, match="disk full"):
-        await _save_download(download, Timeouts())

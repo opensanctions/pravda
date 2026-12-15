@@ -2,8 +2,10 @@
 
 import json
 import zipfile
+from functools import partial
 
 import pytest
+from playwright.async_api import Download
 from playwright.async_api import Error as PlaywrightError
 
 from pravda import Pravda
@@ -15,9 +17,13 @@ PDF_URL = "https://example.com/doc.pdf"
 
 
 @pytest.mark.asyncio
-async def test_capture_stores_post_request_and_response(
-    pravda: Pravda, storage: Storage
+async def test_capture_stores_repeated_post_bodies_once(
+    pravda: Pravda, storage: Storage, monkeypatch
 ):
+    # Make the store reject any second write to the same artifact.
+    monkeypatch.setattr(
+        storage.fs, "_pipe_file", partial(storage.fs._pipe_file, mode="create")
+    )
     post_url = "https://example.com/submit"
     request_body = b"\x00\x7f\x80\xff"
     response_body = b"\xff\x80\x7f\x00"
@@ -33,12 +39,14 @@ async def test_capture_stores_post_request_and_response(
         await page.goto(url)
         await page.evaluate(
             """async ([url, body]) => {
-                const response = await fetch(url, {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/octet-stream'},
-                    body: new Uint8Array(body),
-                });
-                await response.arrayBuffer();
+                for (let i = 0; i < 2; i++) {
+                    const response = await fetch(url, {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/octet-stream'},
+                        body: new Uint8Array(body),
+                    });
+                    await response.arrayBuffer();
+                }
             }""",
             [post_url, list(request_body)],
         )
@@ -47,15 +55,17 @@ async def test_capture_stores_post_request_and_response(
 
     assert snapshot.error is None
     assert snapshot.http_archive is not None
-    entry = next(
+    posts = [
         entry
         for entry in snapshot.http_archive["log"]["entries"]
         if entry["request"]["url"] == post_url and entry["request"]["method"] == "POST"
-    )
-    request_path = entry["request"]["postData"]["_file"]
-    response_path = entry["response"]["content"]["_file"]
-    assert await storage.read_artifact(request_path) == request_body
-    assert await storage.read_artifact(response_path) == response_body
+    ]
+    assert len(posts) == 2
+    for entry in posts:
+        request_path = entry["request"]["postData"]["_file"]
+        response_path = entry["response"]["content"]["_file"]
+        assert await storage.read_artifact(request_path) == request_body
+        assert await storage.read_artifact(response_path) == response_body
 
 
 async def _drive_pdf_download(page, url):
@@ -86,6 +96,48 @@ async def test_download_body_folded_into_har(pravda: Pravda, storage: Storage):
     assert content["size"] == len(pdf_bytes)
     assert content["_file"] == f"example.com/{cas_name(pdf_bytes, 'pdf')}"
     assert await storage.read_artifact(content["_file"]) == pdf_bytes
+
+
+@pytest.mark.asyncio
+async def test_first_download_keeps_its_response(pravda: Pravda, storage: Storage):
+    first_url = PDF_URL + "#page=2"
+    second_url = "https://example.com/second.pdf"
+    seen = []
+
+    async def drive(page, url):
+        page.on("download", lambda download: seen.append(download.url))
+        await page.route(PDF_URL, fulfill_pdf)
+        await page.route(
+            second_url,
+            lambda route: route.fulfill(
+                status=203, content_type="application/pdf", body=b"second"
+            ),
+        )
+        for target in (url, second_url):
+            async with page.expect_download():
+                with pytest.raises(PlaywrightError, match="Download is starting"):
+                    await page.goto(target, wait_until="commit")
+
+    snapshot = await pravda.capture(first_url, drive=drive)
+
+    assert seen == [first_url, second_url]
+    assert snapshot.error is None
+    assert snapshot.final_url == first_url
+    assert snapshot.http_status == 200
+    first, second = snapshot.http_archive["log"]["entries"]
+    path = first["response"]["content"]["_file"]
+    assert await storage.read_artifact(path) == (FIXTURES / "sample.pdf").read_bytes()
+    assert "_file" not in second["response"]["content"]
+
+
+@pytest.mark.asyncio
+async def test_download_save_failure_propagates(pravda, monkeypatch):
+    async def fail_save(self, path):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Download, "save_as", fail_save)
+    with pytest.raises(OSError, match="disk full"):
+        await pravda.capture(PDF_URL, drive=_drive_pdf_download)
 
 
 @pytest.mark.asyncio
