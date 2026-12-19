@@ -4,5 +4,6 @@
   "wsPath": "/",
   "channel": "chrome",
   "headless": false,
+  "chromiumSandbox": true,
   "args": ["--disable-lazy-loading"]
 }

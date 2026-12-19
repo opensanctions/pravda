@@ -21,16 +21,6 @@ pip install 'opensanctions-pravda[unmhtml]'
 
 If you only need to capture pages, omit the `unmhtml` extra.
 
-Use your own Playwright endpoint or run Pravda's browser (Linux x86-64):
-
-```bash
-docker run --rm --shm-size=2g -p 127.0.0.1:9222:9222 ghcr.io/opensanctions/pravda-browser:latest
-```
-
-The image runs headed Chrome with Patchright, downloads PDFs and disables
-native lazy loading. Keep the port private. For a pinned version, use the
-Pravda release number without the `v` prefix.
-
 ## Capture a page
 
 ```python
@@ -149,8 +139,6 @@ snapshot = await pravda.capture("https://example.com/members", drive=drive)
 ```
 
 ## Development
-
-To build the browser locally, run `docker build -t pravda-browser browser`.
 
 ```bash
 uv sync
