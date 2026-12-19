@@ -87,13 +87,66 @@ exceptions propagate. For direct downloads such as PDFs, prefer the default
 ### Derive standalone HTML
 
 ```python
-path = await snapshot.derive_standalone_html(storage)
+html_path = await snapshot.derive_standalone_html(storage)
 ```
 
 Derives a self-contained rendering — stylesheets inlined, images embedded
 as data URIs, active content sanitized — from the snapshot's stored
 evidence, stores it like any other artifact, and returns its path. Needs
 no browser, so it works in any process. Requires the `unmhtml` extra.
+
+### Derive addressable text
+
+```python
+import json
+
+text_path = await pravda.derive_text(html_path)
+segments = json.loads(await storage.read_artifact(text_path))
+```
+
+Pass the path of **standalone HTML**, not `snapshot.rendered_html`. Pravda
+loads the stored HTML directly in Chromium with document JavaScript disabled
+and Playwright's offline mode enabled.
+For historical artifacts, you need only the stored HTML and the configured
+browser endpoint. Browser and storage errors propagate.
+
+The result is a content-addressed UTF-8 JSON array in document order:
+
+```json
+[{"text":"Meet Zoë 😀.","start":[5,0],"end":[7,5]}]
+```
+
+**Keep both immutable paths with any selections.** Use array indices as
+segment IDs within that text artifact. Re-deriving can change the segments:
+Chromium uses `Intl.Segmenter` with the document language for prose and
+layout to omit text without rendered area. Headings, list items and table
+rows provide structural boundaries. This is not a visibility guarantee.
+
+For review, load the same UTF-8 HTML. Before modifying the DOM, call
+`body.normalize()` and enumerate **all** body text nodes, including
+whitespace, scripts, styles and hidden content. Both positions are
+`[zero-based text-node index, UTF-16 offset]`, with an exclusive end.
+To highlight one segment or a consecutive passage, use the first start
+and last end, without searching or re-segmenting:
+
+```js
+document.body.normalize();
+const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+const nodes = [];
+while (walker.nextNode()) nodes.push(walker.currentNode);
+
+const [i, a] = segments[first].start;
+const [j, b] = segments[last].end;
+const range = document.createRange();
+range.setStart(nodes[i], a);
+range.setEnd(nodes[j], b);
+```
+
+For readable passage text, join the selected `text` values with a space.
+Inline markup doesn't split words. Whitespace is trimmed and collapsed,
+and cell boundaries and `<br>` supply spaces. `range.toString()` instead
+returns raw DOM text, which can include skipped nodes and lacks those
+synthetic separators.
 
 ## Storage
 

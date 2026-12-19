@@ -218,3 +218,24 @@ class Pravda:
             storage=self._storage,
             timeouts=self._timeouts,
         )
+
+    async def derive_text(self, standalone_html: str) -> str:
+        """Store addressable text for a standalone HTML artifact and return its path.
+
+        Only pass trusted output of ``snapshot.derive_standalone_html(storage)``.
+        Keep both paths together: the JSON array's segment positions refer to
+        the normalized DOM of exactly this HTML. Browser and storage errors raise.
+        """
+        html = await self._storage.read_artifact(standalone_html)
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.connect(
+                self._browser_ws_url, timeout=_SETUP_BUDGET * 1000
+            )
+            page = await browser.new_page(java_script_enabled=False, offline=True)
+            await page.set_content(html.decode())
+            script = Path(__file__).with_name("derive_text.js").read_text("utf-8")
+            text = await page.evaluate(script)
+
+        return await self._storage._put_artifact(
+            text.encode(), "json", str(Path(standalone_html).parent)
+        )

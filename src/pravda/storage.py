@@ -62,11 +62,11 @@ class Storage:
 
         Return its storage-relative path, e.g. ``example.com/<sha1>.html``.
         """
-        path = os.path.join(normalize_hostname(url), cas_name(data, ext))
+        return await self._put_artifact(data, ext, normalize_hostname(url))
 
-        await self.fs._makedirs(
-            os.path.join(self.base_path, os.path.dirname(path)), exist_ok=True
-        )
+    async def _put_artifact(self, data: bytes, ext: str, directory: str) -> str:
+        path = os.path.join(directory, cas_name(data, ext))
+        await self.fs._makedirs(os.path.join(self.base_path, directory), exist_ok=True)
         await self.fs._pipe_file(os.path.join(self.base_path, path), data)
 
         logger.debug("Stored artifact %s (%d bytes)", path, len(data))

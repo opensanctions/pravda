@@ -22,7 +22,17 @@ Standalone HTML — a self-contained page rendering — is derived from a
 snapshot's stored evidence and stored as a content-addressed artifact
 (the ``unmhtml`` extra must be installed)::
 
-    path = await snapshot.derive_standalone_html(storage)
+    html_path = await snapshot.derive_standalone_html(storage)
+
+Optionally use the configured Chromium endpoint to derive addressable
+text from that exact stored HTML, without revisiting the site::
+
+    text_path = await pravda.derive_text(html_path)
+
+Keep both paths. Each segment in the JSON array has ``text``, ``start``
+and ``end``. Positions are pairs of zero-based body text-node index and
+UTF-16 offset (end exclusive). Normalize the review document's body first,
+then count all text nodes in ``TreeWalker`` order, including skipped content.
 """
 
 from pravda.config import Timeouts
