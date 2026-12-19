@@ -1,101 +1,100 @@
 # Pravda
 
-Give Pravda a URL and get a durable snapshot back. For most pages, you
-don't need to write any browser automation code.
+Pravda is a Python library for capturing web pages as evidence.
 
-Pravda handles navigation, JavaScript rendering, downloads and evidence
-storage. If a site needs a specific interaction, like clicking “Show all”,
-you can supply a Playwright callback. Pravda still records the session,
-stores the artifacts and cleans up.
+Web pages change and disappear. Pravda preserves a page as it appeared
+at the time of capture. It loads the page in Chromium, saves the rendered
+HTML and records the HTTP traffic. From a single snapshot, you can derive:
 
-Your application chooses what to capture, decides whether the evidence is
-sufficient and saves the `Snapshot` values it needs.
-
-- **Browser**: a remote Playwright Chromium WebSocket endpoint.
-- **Storage**: any fsspec URL (`./data`, `s3://bucket`, `gs://bucket`, …).
+- **Standalone HTML** — a self-contained copy of the page you can open
+  without revisiting the website.
+- **Addressable text** — text you can process and then highlight in the
+  saved page, even when the same words appear more than once.
 
 ## Installation
 
-Python 3.12+:
+Requires Python 3.12 or later and a Chromium WebSocket endpoint compatible
+with [Playwright](https://playwright.dev/python/docs/api/class-browsertype#browser-type-connect).
 
 ```bash
-pip install opensanctions-pravda
-pip install opensanctions-pravda[unmhtml]  # with standalone HTML derivation
+pip install 'opensanctions-pravda[unmhtml]'
 ```
 
-## Quick start
+If you only need to capture pages, omit the `unmhtml` extra.
 
-Build a `Storage` once, then a long-lived `Pravda` over it. Instances are
-safe to reuse: concurrent captures each open their own connection, and the
-storage handle reads artifacts back later.
+## Capture a page
 
 ```python
 from pravda import Pravda, Storage
 
 storage = Storage.from_url("./data")
-pravda = Pravda("ws://localhost:3000", storage)
+pravda = Pravda("ws://localhost:9222", storage)
 
 snapshot = await pravda.capture("https://example.com")
-print(snapshot.id, snapshot.http_status, snapshot.rendered_html)
+print(snapshot.captured_at, snapshot.final_url, snapshot.http_status)
 ```
 
-Each `Snapshot` has an `id` and `captured_at`. A page can time out and
-still yield useful evidence, so check the artifact you need directly:
+You can reuse the same `Pravda` instance for concurrent captures.
+
+A page can time out and still yield useful evidence. Pravda records capture
+failures in `snapshot.error`, so check for the artifact you need:
 
 ```python
 if snapshot.rendered_html is not None:
     html = await storage.read_artifact(snapshot.rendered_html)
 ```
 
-If the page reloads or redirects while its DOM settles, Pravda follows the
-new document within the same DOM capture budget. `snapshot.final_url` and
-`snapshot.http_status` describe the captured page, not the initial response.
-Navigation and HTML capture failures are recorded in `snapshot.error`.
-The HTTP archive can still be available when rendered HTML is missing.
-Browser setup and storage failures raise exceptions.
+Browser connection and storage failures raise exceptions.
 
-## Configuration
+## Storage
 
-`Pravda(browser_ws_url, storage, *, timeouts)`:
+Pravda stores files through [fsspec](https://filesystem-spec.readthedocs.io/).
+You can use a local directory or an object store such as `gs://bucket/data`.
+Files are named by content under the page's hostname (`example.com/<sha1>.html`),
+so repeated captures of an unchanged page share the same HTML file.
 
-- `timeouts` — wall-clock budgets bounding one capture attempt. By default,
-  Pravda allows 30 seconds for initial navigation, 60 seconds for page load
-  and 60 seconds each to detect and save a download. The overall 240-second
-  limit includes recording close. See `Timeouts` for the other budgets.
+Pravda stores the files. **Your application saves the `Snapshot`** that
+refers to them. It contains the capture metadata, the path to the rendered
+HTML and the HTTP archive (`snapshot.http_archive`). The archive references
+stored request and response bodies, including downloads such as PDFs.
 
-## Usage
-
-### Interact with a site before capture
-
-Use `drive` when a site needs an action before the content you want is
-available. The callback receives a fresh Playwright page and takes over
-navigation. Return when the page is ready to capture.
+`Snapshot` is a Python dataclass. If you use [Pydantic](https://docs.pydantic.dev/latest/concepts/type_adapter/),
+you can save it as JSON and load it again later:
 
 ```python
-async def drive(page, url):
-    await page.goto(url)
-    await page.get_by_role("button", name="Show all").click()
+from pathlib import Path
 
+from pydantic import TypeAdapter
 
-snapshot = await pravda.capture(roster_url, drive=drive)
+from pravda import Snapshot
+
+adapter = TypeAdapter(Snapshot)
+path = Path(f"{snapshot.id}.json")
+path.write_bytes(adapter.dump_json(snapshot))
+
+snapshot = adapter.validate_json(path.read_bytes())
 ```
 
-Playwright errors from `drive` are returned as failed snapshots; other
-exceptions propagate. For direct downloads such as PDFs, prefer the default
-`capture(url)`, which stores the downloaded body in the HTTP archive (HAR).
+Keep snapshots and files private. Recorded requests can contain cookies,
+credentials and submitted form data.
 
-### Derive standalone HTML
+## Derive standalone HTML
+
+For an HTML page, [unmhtml](https://pypi.org/project/unmhtml/) combines the
+rendered HTML with captured resources such as stylesheets, images and fonts.
+This works entirely from storage, without a browser.
 
 ```python
+from pathlib import Path
+
 html_path = await snapshot.derive_standalone_html(storage)
+Path("page.html").write_bytes(await storage.read_artifact(html_path))
 ```
 
-Derives a self-contained rendering — stylesheets inlined, images embedded
-as data URIs, active content sanitized — from the snapshot's stored
-evidence, stores it like any other artifact, and returns its path. Needs
-no browser, so it works in any process. Requires the `unmhtml` extra.
+## Derive addressable text
 
-### Derive addressable text
+Pravda loads the standalone HTML in Chromium with networking disabled and
+splits the text into segments such as sentences, headings and table rows.
 
 ```python
 import json
@@ -104,70 +103,40 @@ text_path = await pravda.derive_text(html_path)
 segments = json.loads(await storage.read_artifact(text_path))
 ```
 
-Pass the path of **standalone HTML**, not `snapshot.rendered_html`. Pravda
-loads the stored HTML directly in Chromium with document JavaScript disabled
-and Playwright's offline mode enabled.
-For historical artifacts, you need only the stored HTML and the configured
-browser endpoint. Browser and storage errors propagate.
-
-The result is a content-addressed UTF-8 JSON array in document order:
+Each segment contains its text and its location in the standalone HTML:
 
 ```json
-[{"text":"Meet Zoë 😀.","start":[5,0],"end":[7,5]}]
+{"text": "Meet Zoë 😀.", "start": [5, 0], "end": [7, 5]}
 ```
 
-**Keep both immutable paths with any selections.** Use array indices as
-segment IDs within that text artifact. Re-deriving can change the segments:
-Chromium uses `Intl.Segmenter` with the document language for prose and
-layout to omit text without rendered area. Headings, list items and table
-rows provide structural boundaries. This is not a visibility guarantee.
+Positions are `[text node index, UTF-16 offset]` with an exclusive end.
+Count all text nodes in the normalized document body in document order,
+starting at zero.
 
-For review, load the same UTF-8 HTML. Before modifying the DOM, call
-`body.normalize()` and enumerate **all** body text nodes, including
-whitespace, scripts, styles and hidden content. Both positions are
-`[zero-based text-node index, UTF-16 offset]`, with an exclusive end.
-To highlight one segment or a consecutive passage, use the first start
-and last end, without searching or re-segmenting:
+To cite a passage, keep `html_path`, `text_path` and the indices of its
+first and last segments. You can then highlight the passage from the first
+segment's `start` to the last segment's `end` without searching for the text.
 
-```js
-document.body.normalize();
-const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-const nodes = [];
-while (walker.nextNode()) nodes.push(walker.currentNode);
+## Interact with a page
 
-const [i, a] = segments[first].start;
-const [j, b] = segments[last].end;
-const range = document.createRange();
-range.setStart(nodes[i], a);
-range.setEnd(nodes[j], b);
+If a site requires an action before the content you want is available, pass
+an async `drive` callback. It takes over navigation on the supplied Playwright
+page. Pravda records the session and captures the page when you return.
+
+```python
+async def drive(page, url):
+    await page.goto(url)
+    await page.get_by_role("button", name="Show all members").click()
+
+
+snapshot = await pravda.capture("https://example.com/members", drive=drive)
 ```
-
-For readable passage text, join the selected `text` values with a space.
-Inline markup doesn't split words. Whitespace is trimmed and collapsed,
-and cell boundaries and `<br>` supply spaces. `range.toString()` instead
-returns raw DOM text, which can include skipped nodes and lacks those
-synthetic separators.
-
-## Storage
-
-Pravda stores rendered HTML and attached HAR request and response bodies
-as content-addressed files under the captured page's hostname
-(`example.com/<sha1>.html`). Their storage-relative paths are in
-`snapshot.rendered_html` and the HAR entries' `request.postData._file`
-and `response.content._file`.
-
-Keep snapshots and artifacts private. Requests can contain cookies,
-credentials and submitted form data.
 
 ## Development
 
-Requires [uv](https://docs.astral.sh/uv/) and a remote Playwright browser
-endpoint. Environment variables live in `.env`, which `uv` does not read
-automatically:
-
 ```bash
 uv sync
-cp .env.example .env
+cp .env.example .env  # Set PRAVDA_TEST_BROWSER_WS_URL in .env
 uv run --env-file .env pytest
 uv run ruff check .
 uv run ruff format --check .
@@ -175,4 +144,4 @@ uv run ruff format --check .
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+[MIT](LICENSE)
