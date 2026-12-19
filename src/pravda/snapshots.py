@@ -1,6 +1,7 @@
 """Public capture values."""
 
 import asyncio
+import json
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -26,7 +27,7 @@ class Snapshot:
     http_status: int | None
     error: str | None
     rendered_html: str | None
-    http_archive: dict | None
+    http_archive: str | None
 
     async def derive_standalone_html(self, storage: Storage) -> str:
         """Derive, store, and return the path of a standalone HTML artifact.
@@ -54,9 +55,10 @@ class Snapshot:
                 "derive_standalone_html requires the unmhtml extra: "
                 "install pravda[unmhtml]"
             ) from error
+        manifest = json.loads(await storage.read_artifact(self.http_archive))
         bodies = []
         paths = [self.rendered_html]
-        for entry in self.http_archive["log"]["entries"]:
+        for entry in manifest["log"]["entries"]:
             content = entry["response"]["content"]
             if content.get("_file"):
                 paths.append(content["_file"])

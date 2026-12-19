@@ -53,9 +53,16 @@ Files are named by content under the page's hostname (`example.com/<sha1>.html`)
 so repeated captures of an unchanged page share the same HTML file.
 
 Pravda stores the files. **Your application saves the `Snapshot`** that
-refers to them. It contains the capture metadata, the path to the rendered
-HTML and the HTTP archive (`snapshot.http_archive`). The archive references
+refers to them. It contains capture metadata and storage-relative paths to
+both the rendered HTML and the HTTP archive (`.har`). The archive references
 stored request and response bodies, including downloads such as PDFs.
+
+```python
+import json
+
+if snapshot.http_archive is not None:
+    archive = json.loads(await storage.read_artifact(snapshot.http_archive))
+```
 
 `Snapshot` is a Python dataclass. If you use [Pydantic](https://docs.pydantic.dev/latest/concepts/type_adapter/),
 you can save it as JSON and load it again later:

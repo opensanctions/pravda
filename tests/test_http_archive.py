@@ -11,7 +11,7 @@ from playwright.async_api import Error as PlaywrightError
 from pravda import Pravda
 from pravda.http_archive import capture_http_archive
 from pravda.storage import Storage, cas_name
-from tests.helpers import FIXTURES, fulfill_html, fulfill_pdf
+from tests.helpers import FIXTURES, fulfill_html, fulfill_pdf, read_har_entries
 
 PDF_URL = "https://example.com/doc.pdf"
 
@@ -54,10 +54,11 @@ async def test_capture_stores_repeated_post_bodies_once(
     snapshot = await pravda.capture("https://example.com/", drive=drive)
 
     assert snapshot.error is None
-    assert snapshot.http_archive is not None
+    har = await storage.read_artifact(snapshot.http_archive)
+    assert snapshot.http_archive == f"example.com/{cas_name(har, 'har')}"
     posts = [
         entry
-        for entry in snapshot.http_archive["log"]["entries"]
+        for entry in json.loads(har)["log"]["entries"]
         if entry["request"]["url"] == post_url and entry["request"]["method"] == "POST"
     ]
     assert len(posts) == 2
@@ -85,12 +86,8 @@ async def test_download_body_folded_into_har(pravda: Pravda, storage: Storage):
     assert snapshot.http_status == 200
     assert snapshot.rendered_html is None
     assert snapshot.error is None
-    assert snapshot.http_archive is not None
-    entry = next(
-        entry
-        for entry in snapshot.http_archive["log"]["entries"]
-        if entry["request"]["url"] == PDF_URL
-    )
+    entries = await read_har_entries(storage, snapshot)
+    entry = next(entry for entry in entries if entry["request"]["url"] == PDF_URL)
     content = entry["response"]["content"]
     assert content["mimeType"] == "application/pdf"
     assert content["size"] == len(pdf_bytes)
@@ -124,7 +121,7 @@ async def test_first_download_keeps_its_response(pravda: Pravda, storage: Storag
     assert snapshot.error is None
     assert snapshot.final_url == first_url
     assert snapshot.http_status == 200
-    first, second = snapshot.http_archive["log"]["entries"]
+    first, second = await read_har_entries(storage, snapshot)
     path = first["response"]["content"]["_file"]
     assert await storage.read_artifact(path) == (FIXTURES / "sample.pdf").read_bytes()
     assert "_file" not in second["response"]["content"]

@@ -9,6 +9,7 @@ from tests.helpers import (
     PNG_BYTES,
     fulfill_html,
     fulfill_standalone,
+    read_har_entries,
 )
 
 
@@ -70,7 +71,7 @@ async def test_capture_reload_keeps_new_document_and_recording(pravda: Pravda, s
     assert snapshot.final_url == url
     assert snapshot.http_status == 200
     assert b"Hello from Pravda" in await storage.read_artifact(snapshot.rendered_html)
-    entries = snapshot.http_archive["log"]["entries"]
+    entries = await read_har_entries(storage, snapshot)
     responses = [e["response"] for e in entries if e["request"]["url"] == url]
     assert [r["status"] for r in responses] == [203, 200]
     body = await storage.read_artifact(responses[1]["content"]["_file"])
@@ -127,7 +128,8 @@ async def test_derive_standalone_html_propagates_missing_body(pravda: Pravda, st
         await page.goto(url)
 
     snapshot = await pravda.capture("https://example.com/", drive=drive)
-    body = snapshot.http_archive["log"]["entries"][0]["response"]["content"]["_file"]
+    entries = await read_har_entries(storage, snapshot)
+    body = entries[0]["response"]["content"]["_file"]
     (Path(storage.base_path) / body).unlink()
 
     with pytest.raises(FileNotFoundError):

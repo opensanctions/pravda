@@ -1,6 +1,7 @@
 """Shared helpers for browser routing and fixture content."""
 
 import base64
+import json
 from pathlib import Path
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -10,6 +11,11 @@ PNG_BYTES = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBg"
     "AAAABQABh6FO1AAAAABJRU5ErkJggg=="
 )
+
+
+async def read_har_entries(storage, snapshot):
+    manifest = json.loads(await storage.read_artifact(snapshot.http_archive))
+    return manifest["log"]["entries"]
 
 
 def fulfill_html(route):

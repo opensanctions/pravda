@@ -10,7 +10,7 @@ from playwright.async_api import Error as PlaywrightError
 
 import pravda.pravda as pravda_module
 from pravda import InfrastructureError, Pravda, Timeouts
-from tests.helpers import fulfill_html
+from tests.helpers import fulfill_html, read_har_entries
 
 
 async def _drive_example(page, url):
@@ -91,8 +91,8 @@ async def test_dom_read_failure_preserves_http_archive(storage, monkeypatch, fai
     assert snapshot.http_status == 200
     assert failure in snapshot.error.lower()
     assert snapshot.rendered_html is None
-    entry = snapshot.http_archive["log"]["entries"][0]
-    body = await storage.read_artifact(entry["response"]["content"]["_file"])
+    entries = await read_har_entries(storage, snapshot)
+    body = await storage.read_artifact(entries[0]["response"]["content"]["_file"])
     assert b"Hello from Pravda" in body
 
 

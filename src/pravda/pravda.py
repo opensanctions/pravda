@@ -1,6 +1,7 @@
 """Configured browser capture."""
 
 import asyncio
+import json
 import logging
 import tempfile
 import uuid
@@ -45,10 +46,10 @@ class _FinalizationError(Exception):
 
 @dataclass
 class StoredArtifacts:
-    """Stored artifact paths and manifest produced by finalization."""
+    """Storage-relative artifact paths produced by finalization."""
 
     rendered_html: str | None = None
-    http_archive: dict | None = None
+    http_archive: str | None = None
 
 
 async def _close_context(context: BrowserContext, timeouts: Timeouts) -> None:
@@ -81,18 +82,17 @@ async def _store_artifacts(
             result.html.encode(), "html", result.final_url
         )
 
-    http_archive = await capture_http_archive(
-        http_archive_path, result.final_url, storage
-    )
-    if http_archive is None:
+    manifest = await capture_http_archive(http_archive_path, result.final_url, storage)
+    if manifest is None:
         raise _FinalizationError("browser context produced an invalid HTTP archive")
     if result.download is not None:
-        result.http_status = await store_download(
-            http_archive, result.download, storage
-        )
+        result.http_status = await store_download(manifest, result.download, storage)
         if result.http_status is None:
             result.error = "No matching HAR response for download"
 
+    http_archive = await storage.put_artifact(
+        json.dumps(manifest).encode(), "har", result.final_url
+    )
     return StoredArtifacts(rendered_html=rendered_html, http_archive=http_archive)
 
 
