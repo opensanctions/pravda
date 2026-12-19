@@ -24,15 +24,12 @@ snapshot's stored evidence and stored as a content-addressed artifact
 
     html_path = await snapshot.derive_standalone_html(storage)
 
-Optionally use the configured Chromium endpoint to derive addressable
-text from that exact stored HTML, without revisiting the site::
+Derive an ordered JSON array of text blocks from the stored HTML without
+using a browser. This includes hidden content::
 
     text_path = await pravda.derive_text(html_path)
 
-Keep both paths. Each segment in the JSON array has ``text``, ``start``
-and ``end``. Positions are pairs of zero-based body text-node index and
-UTF-16 offset (end exclusive). Normalize the review document's body first,
-then count all text nodes in ``TreeWalker`` order, including skipped content.
+Keep both artifact paths with the first and last block indices of a citation.
 """
 
 from pravda.config import Timeouts

@@ -8,8 +8,7 @@ HTML and records the HTTP traffic. From a single snapshot, you can derive:
 
 - **Standalone HTML** — a self-contained copy of the page you can open
   without revisiting the website.
-- **Addressable text** — text you can process and then highlight in the
-  saved page, even when the same words appear more than once.
+- **Addressable text** — an ordered list of text blocks you can cite by index.
 
 ## Installation
 
@@ -93,29 +92,28 @@ Path("page.html").write_bytes(await storage.read_artifact(html_path))
 
 ## Derive addressable text
 
-Pravda loads the standalone HTML in Chromium with networking disabled and
-splits the text into segments such as sentences, headings and table rows.
+[JustHTML](https://github.com/EmilStenstrom/justhtml) extracts text from the
+stored HTML without a browser. The result is a JSON array of strings in
+document order. Paragraphs, headings and individual table cells are separate
+blocks. Hidden content is included and whitespace is collapsed.
 
 ```python
 import json
 
 text_path = await pravda.derive_text(html_path)
-segments = json.loads(await storage.read_artifact(text_path))
+blocks = json.loads(await storage.read_artifact(text_path))
 ```
 
-Each segment contains its text and its location in the standalone HTML:
+To cite a passage, keep `html_path`, `text_path` and the zero-based indices
+of its first and last blocks. Read the stored array to recover the passage:
 
-```json
-{"text": "Meet Zoë 😀.", "start": [5, 0], "end": [7, 5]}
+```python
+passage = " ".join(blocks[first : last + 1])
 ```
 
-Positions are `[text node index, UTF-16 offset]` with an exclusive end.
-Count all text nodes in the normalized document body in document order,
-starting at zero.
-
-To cite a passage, keep `html_path`, `text_path` and the indices of its
-first and last segments. You can then highlight the passage from the first
-segment's `start` to the last segment's `end` without searching for the text.
+The indices identify a passage in the text artifact, not a location in the
+HTML. A viewer can search the saved page for the passage, but repeated text
+may match more than once and hidden content may not be visible.
 
 ## Interact with a page
 

@@ -1,6 +1,7 @@
 """Configured browser capture."""
 
 import asyncio
+import json
 import logging
 import tempfile
 import uuid
@@ -8,6 +9,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from justhtml import JustHTML
+from justhtml.transforms import Drop
 from playwright.async_api import BrowserContext, async_playwright
 from playwright.async_api import Error as PlaywrightError
 
@@ -177,6 +180,20 @@ async def _capture(
     return snapshot
 
 
+def _text_json(html: bytes) -> bytes:
+    document = JustHTML(
+        html.decode(),
+        sanitize=False,
+        scripting_enabled=False,
+        transforms=[Drop("head, script, style, noscript, template")],
+    )
+    # NUL cannot occur in parsed HTML text. Source newlines, unlike block
+    # boundaries, are ordinary whitespace within a passage.
+    text = document.to_text(separator="\0", separator_blocks_only=True, strip=False)
+    blocks = [" ".join(block.split()) for block in text.split("\0") if block.strip()]
+    return json.dumps(blocks, ensure_ascii=False).encode()
+
+
 class Pravda:
     """Configured async entry point for evidence capture.
 
@@ -220,22 +237,11 @@ class Pravda:
         )
 
     async def derive_text(self, standalone_html: str) -> str:
-        """Store addressable text for a standalone HTML artifact and return its path.
+        """Store the HTML's text blocks as a JSON array and return its path.
 
-        Only pass trusted output of ``snapshot.derive_standalone_html(storage)``.
-        Keep both paths together: the JSON array's segment positions refer to
-        the normalized DOM of exactly this HTML. Browser and storage errors raise.
+        Derivation reads only the stored HTML, including hidden content. Keep
+        both artifact paths with any citations by block index.
         """
         html = await self._storage.read_artifact(standalone_html)
-        async with async_playwright() as playwright:
-            browser = await playwright.chromium.connect(
-                self._browser_ws_url, timeout=_SETUP_BUDGET * 1000
-            )
-            page = await browser.new_page(java_script_enabled=False, offline=True)
-            await page.set_content(html.decode())
-            script = Path(__file__).with_name("derive_text.js").read_text("utf-8")
-            text = await page.evaluate(script)
-
-        return await self._storage._put_artifact(
-            text.encode(), "json", str(Path(standalone_html).parent)
-        )
+        data = await asyncio.to_thread(_text_json, html)
+        return await self._storage.put_derived_artifact(data, "json", standalone_html)

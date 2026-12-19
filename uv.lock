@@ -1033,6 +1033,15 @@ wheels = [
 ]
 
 [[package]]
+name = "justhtml"
+version = "3.21.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/54/3d/0dd2e7c9b2bf0ad7a4d1315a0685e082f07464af698e0fb5025aa9aaf515/justhtml-3.21.0.tar.gz", hash = "sha256:0e710e9c6fd267cedf9c20c503bf9d4056eb736d8bd5e821f513758599160d78", size = 994266, upload-time = "2026-12-13T10:43:11.876Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/cd/84/c32bd570265cbc58e04fd7b79336436e6d43ba8fc16bc54dcc722a2fa631/justhtml-3.21.0-py3-none-any.whl", hash = "sha256:cec1d3acf7bd6d354908363c15b0510f09ede3ca7ea1ed7ebd4324e31c771fbc", size = 179678, upload-time = "2026-12-13T10:43:09.878Z" },
+]
+
+[[package]]
 name = "multidict"
 version = "7.2.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1253,6 +1262,7 @@ version = "0.11.1"
 source = { editable = "." }
 dependencies = [
     { name = "fsspec", extra = ["gcs"] },
+    { name = "justhtml" },
     { name = "playwright" },
 ]
 
@@ -1273,6 +1283,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fsspec", extras = ["gcs"], specifier = ">=2026.4.0" },
+    { name = "justhtml", specifier = ">=3.21.0" },
     { name = "playwright", specifier = "==1.64.1" },
     { name = "unmhtml", marker = "extra == 'unmhtml'", specifier = ">=0.5.0" },
 ]

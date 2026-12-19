@@ -64,6 +64,10 @@ class Storage:
         """
         return await self._put_artifact(data, ext, normalize_hostname(url))
 
+    async def put_derived_artifact(self, data: bytes, ext: str, source: str) -> str:
+        """Store *data* alongside the artifact at storage-relative path *source*."""
+        return await self._put_artifact(data, ext, os.path.dirname(source))
+
     async def _put_artifact(self, data: bytes, ext: str, directory: str) -> str:
         path = os.path.join(directory, cas_name(data, ext))
         await self.fs._makedirs(os.path.join(self.base_path, directory), exist_ok=True)
