@@ -92,28 +92,29 @@ Path("page.html").write_bytes(await storage.read_artifact(html_path))
 
 ## Derive addressable text
 
-[JustHTML](https://github.com/EmilStenstrom/justhtml) extracts text from the
-stored HTML without a browser. The result is a JSON array of strings in
-document order. Paragraphs, headings and individual table cells are separate
-blocks. Hidden content is included and whitespace is collapsed.
+`derive_text` takes UTF-8 HTML bytes and returns a list of strings in
+document order. It uses [JustHTML](https://github.com/EmilStenstrom/justhtml)
+without a browser or storage access. Paragraphs, headings and individual table
+cells are separate blocks. Hidden content is included and whitespace is collapsed.
 
 ```python
-import json
+from pravda import derive_text
 
-text_path = await pravda.derive_text(html_path)
-blocks = json.loads(await storage.read_artifact(text_path))
+html = await storage.read_artifact(html_path)
+blocks = derive_text(html)
 ```
 
-To cite a passage, keep `html_path`, `text_path` and the zero-based indices
-of its first and last blocks. Read the stored array to recover the passage:
+For example, you can show a language model numbered blocks and ask for the
+zero-based indices of the first and last blocks that support a claim. Use
+those indices to recover the passage from the same list:
 
 ```python
 passage = " ".join(blocks[first : last + 1])
 ```
 
-The indices identify a passage in the text artifact, not a location in the
-HTML. A viewer can search the saved page for the passage, but repeated text
-may match more than once and hidden content may not be visible.
+For a durable citation, save the passage with `html_path`. If you want to
+cite by index instead, save the block list too: changes to text extraction
+can shift indices. Block indices are not positions in the HTML.
 
 ## Interact with a page
 

@@ -24,18 +24,20 @@ snapshot's stored evidence and stored as a content-addressed artifact
 
     html_path = await snapshot.derive_standalone_html(storage)
 
-Derive an ordered JSON array of text blocks from the stored HTML without
-using a browser. This includes hidden content::
+Extract text blocks in document order, including hidden content. The
+function works in memory and leaves persistence to the application::
 
-    text_path = await pravda.derive_text(html_path)
+    from pravda import derive_text
 
-Keep both artifact paths with the first and last block indices of a citation.
+    html = await storage.read_artifact(html_path)
+    blocks = derive_text(html)
 """
 
 from pravda.config import Timeouts
 from pravda.pravda import InfrastructureError, Pravda
 from pravda.snapshots import Snapshot
 from pravda.storage import Storage
+from pravda.text import derive_text
 
 __all__ = [
     "InfrastructureError",
@@ -43,4 +45,5 @@ __all__ = [
     "Snapshot",
     "Storage",
     "Timeouts",
+    "derive_text",
 ]
