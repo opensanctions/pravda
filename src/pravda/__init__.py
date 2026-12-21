@@ -16,7 +16,9 @@ snapshots — including failed captures, returned with ``error`` set — is
 the application's policy: Pravda owns the browser, and the storage
 handle is the application's, shared by capture and later reads.
 
-Capture budgets default to ``Timeouts()``.
+Capture budgets default to ``Timeouts()``. Pass ``user_agent=...`` to
+:class:`Pravda` to identify your application on every capture, including
+those using ``drive``. Omit it to keep the browser's default User-Agent.
 
 Standalone HTML — a self-contained page rendering — is derived from a
 snapshot's stored evidence and stored as a content-addressed artifact

@@ -96,87 +96,6 @@ async def _store_artifacts(
     return StoredArtifacts(rendered_html=rendered_html, http_archive=http_archive)
 
 
-async def _capture(
-    url: str,
-    *,
-    drive: DriveCallback | None,
-    browser_ws_url: str,
-    storage: Storage,
-    timeouts: Timeouts,
-) -> Snapshot:
-    logger.info("Capturing %s", url)
-
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        http_archive_path = Path(tmp) / "record.zip"
-        async with async_playwright() as playwright:
-            # No browser.close(): stopping the driver disconnects, and the
-            # endpoint closes this connection's contexts and browsers on
-            # disconnect.
-            try:
-                async with asyncio.timeout(_SETUP_BUDGET):
-                    browser = await playwright.chromium.connect(browser_ws_url)
-                    context = await browser.new_context(
-                        record_har_path=str(http_archive_path),
-                        record_har_content="attach",
-                    )
-                    page = await context.new_page()
-            except TimeoutError as error:
-                raise InfrastructureError(
-                    f"browser connection setup exceeded {_SETUP_BUDGET:g}s budget"
-                ) from error
-            except Exception as error:
-                raise InfrastructureError(
-                    f"browser connection setup failed: {error}"
-                ) from error
-
-            artifacts = StoredArtifacts()
-            deadline = asyncio.timeout(timeouts.snapshot)
-            try:
-                async with deadline:
-                    if drive is None:
-                        result = await capture_page(page, url, timeouts)
-                    else:
-                        result = await capture_driven(page, url, drive, timeouts)
-                    await _close_context(context, timeouts)
-            except TimeoutError:
-                if not deadline.expired():
-                    raise
-                result = CaptureResult(
-                    error=f"capture exceeded {timeouts.snapshot:g}s wall-clock budget"
-                )
-            except (DriveTimeoutError, PlaywrightError, _FinalizationError) as error:
-                result = CaptureResult(error=str(error))
-            else:
-                # Artifact storage has no deadline and its errors propagate.
-                try:
-                    artifacts = await _store_artifacts(
-                        result, http_archive_path, storage
-                    )
-                except _FinalizationError as error:
-                    result = CaptureResult(error=str(error))
-
-    snapshot = Snapshot(
-        id=uuid.uuid4(),
-        url=url,
-        final_url=result.final_url,
-        captured_at=datetime.now(timezone.utc),
-        http_status=result.http_status,
-        error=result.error,
-        rendered_html=artifacts.rendered_html,
-        http_archive=artifacts.http_archive,
-    )
-    logger.log(
-        logging.ERROR if snapshot.error is not None else logging.INFO,
-        "Captured %s id=%s: status=%s http_archive=%s error=%s",
-        snapshot.url,
-        snapshot.id,
-        snapshot.http_status,
-        snapshot.http_archive is not None,
-        snapshot.error,
-    )
-    return snapshot
-
-
 class Pravda:
     """Configured async entry point for evidence capture.
 
@@ -190,7 +109,9 @@ class Pravda:
         storage: Storage,
         *,
         timeouts: Timeouts = Timeouts(),
+        user_agent: str | None = None,
     ) -> None:
+        self._user_agent = user_agent
         self._timeouts = timeouts
         self._storage = storage
         self._browser_ws_url = browser_ws_url
@@ -211,10 +132,85 @@ class Pravda:
         """
         if not is_http_url(url):
             raise ValueError(f"capture URL must be http(s), got {url!r}")
-        return await _capture(
-            url,
-            drive=drive,
-            browser_ws_url=self._browser_ws_url,
-            storage=self._storage,
-            timeouts=self._timeouts,
+
+        logger.info("Capturing %s", url)
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            http_archive_path = Path(tmp) / "record.zip"
+            async with async_playwright() as playwright:
+                # No browser.close(): stopping the driver disconnects, and the
+                # endpoint closes this connection's contexts and browsers on
+                # disconnect.
+                try:
+                    async with asyncio.timeout(_SETUP_BUDGET):
+                        browser = await playwright.chromium.connect(
+                            self._browser_ws_url
+                        )
+                        context = await browser.new_context(
+                            user_agent=self._user_agent,
+                            record_har_path=str(http_archive_path),
+                            record_har_content="attach",
+                        )
+                        page = await context.new_page()
+                except TimeoutError as error:
+                    raise InfrastructureError(
+                        f"browser connection setup exceeded {_SETUP_BUDGET:g}s budget"
+                    ) from error
+                except Exception as error:
+                    raise InfrastructureError(
+                        f"browser connection setup failed: {error}"
+                    ) from error
+
+                artifacts = StoredArtifacts()
+                timeouts = self._timeouts
+                deadline = asyncio.timeout(timeouts.snapshot)
+                try:
+                    async with deadline:
+                        if drive is None:
+                            result = await capture_page(page, url, timeouts)
+                        else:
+                            result = await capture_driven(page, url, drive, timeouts)
+                        await _close_context(context, timeouts)
+                except TimeoutError:
+                    if not deadline.expired():
+                        raise
+                    result = CaptureResult(
+                        error=(
+                            f"capture exceeded {timeouts.snapshot:g}s wall-clock budget"
+                        )
+                    )
+                except (
+                    DriveTimeoutError,
+                    PlaywrightError,
+                    _FinalizationError,
+                ) as error:
+                    result = CaptureResult(error=str(error))
+                else:
+                    # Artifact storage has no deadline and its errors propagate.
+                    try:
+                        artifacts = await _store_artifacts(
+                            result, http_archive_path, self._storage
+                        )
+                    except _FinalizationError as error:
+                        result = CaptureResult(error=str(error))
+
+        snapshot = Snapshot(
+            id=uuid.uuid4(),
+            url=url,
+            final_url=result.final_url,
+            captured_at=datetime.now(timezone.utc),
+            http_status=result.http_status,
+            error=result.error,
+            rendered_html=artifacts.rendered_html,
+            http_archive=artifacts.http_archive,
         )
+        logger.log(
+            logging.ERROR if snapshot.error is not None else logging.INFO,
+            "Captured %s id=%s: status=%s http_archive=%s error=%s",
+            snapshot.url,
+            snapshot.id,
+            snapshot.http_status,
+            snapshot.http_archive is not None,
+            snapshot.error,
+        )
+        return snapshot

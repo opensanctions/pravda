@@ -34,6 +34,16 @@ print(snapshot.captured_at, snapshot.final_url, snapshot.http_status)
 ```
 
 You can reuse the same `Pravda` instance for concurrent captures.
+By default, Pravda uses the browser's User-Agent. To identify your application
+on every capture, including those using `drive`, set `user_agent` on the client:
+
+```python
+pravda = Pravda(
+    "ws://localhost:9222",
+    storage,
+    user_agent="example-bot/1.0 (https://example.org/bot)",
+)
+```
 
 A page can time out and still yield useful evidence. Pravda records capture
 failures in `snapshot.error`, so check for the artifact you need:

@@ -1,5 +1,6 @@
 """End-to-end tests for ``Pravda.capture`` against the test browser."""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -45,6 +46,31 @@ async def test_capture_drive_navigates_and_captures(pravda: Pravda, storage):
     assert snapshot.http_archive is not None
     html = (await storage.read_artifact(snapshot.rendered_html)).decode()
     assert "Hello from Pravda" in html
+
+
+@pytest.mark.asyncio
+async def test_capture_user_agent_is_per_client(pravda: Pravda, storage, timeouts):
+    user_agent = "example-bot/1.0 (https://example.org/bot)"
+    identified = Pravda(
+        os.environ["PRAVDA_TEST_BROWSER_WS_URL"],
+        storage,
+        timeouts=timeouts,
+        user_agent=user_agent,
+    )
+
+    async def drive(page, url):
+        await page.route(url, fulfill_html)
+        await page.goto(url)
+
+    async def recorded_user_agent(client):
+        snapshot = await client.capture("https://example.com/", drive=drive)
+        assert snapshot.error is None
+        entries = await read_har_entries(storage, snapshot)
+        headers = entries[0]["request"]["headers"]
+        return next(h["value"] for h in headers if h["name"].lower() == "user-agent")
+
+    assert await recorded_user_agent(identified) == user_agent
+    assert await recorded_user_agent(pravda) != user_agent
 
 
 @pytest.mark.asyncio
