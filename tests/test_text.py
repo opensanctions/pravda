@@ -10,23 +10,28 @@ def test_segments_split_sentences_within_blocks_including_hidden_text():
     segments = segment_html((FIXTURES / "text.html").read_bytes())
 
     assert [s.text for s in segments] == [
-        "About.",
-        "Our team.",
-        "Small screen only",
-        "Meet Zoë 😀.",
-        "She leads our team.",
-        "Name",
-        "Title",
-        "Ada Lovelace",
-        "Dr. of Computing",
-        "Closed menu",
-        "Ada Lovelace",
-        "😀 She won.",
-        "She led the city.",
-        "Later she retired.",
+        "About. ",
+        "Our team.\n",
+        "Small screen only\n",
+        "Meet Zoë 😀. ",
+        "She leads our team.\n",
+        "Name\n",
+        "Title\n",
+        "Ada Lovelace\n",
+        "Dr. of Computing\n",
+        "Closed menu\n",
+        "Ada Lovelace\n",
+        "😀 She won. ",
+        "She led the city. ",
+        "Later she retired.\n",
+        "She won.[",
+        "1] She led.\n",
         "東京。",
         "大阪。",
     ]
+    assert "".join(s.text for s in segments[12:-1]).strip() == (
+        "She led the city. Later she retired.\nShe won.[1] She led.\n東京。"
+    )
 
 
 async def test_segments_resolve_to_the_original_occurrences(browser):
@@ -64,7 +69,7 @@ async def test_segments_resolve_to_the_original_occurrences(browser):
     # The ranges exclude surrounding whitespace but preserve source indentation.
     for (raw, _, _), segment in zip(ranges, segments, strict=True):
         assert raw == raw.strip()
-        assert " ".join(raw.split()) == segment.text
+        assert " ".join(raw.split()) == segment.text.rstrip()
     assert [first for raw, first, _ in ranges if raw == "Ada Lovelace"] == [
         "span",
         "tspan",

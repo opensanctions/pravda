@@ -129,10 +129,20 @@ boundaries. A segment can be a fragment or span several inline elements.
 Hidden text is included. A document without a body or eligible text yields
 an empty tuple.
 
-- `text` is trimmed, with whitespace runs collapsed to single spaces.
+- `text` collapses whitespace runs to single spaces. A space between sentences
+  stays on the preceding segment. No space is added where there was none.
+  Between nonempty blocks, the preceding segment ends with `\n` instead.
 - `start` (inclusive) and `end` (exclusive) are `(node_index, offset)` pairs
-  pointing to the original, uncollapsed text, excluding outer whitespace.
+  pointing to the original, uncollapsed text, excluding surrounding whitespace
+  and the added newlines.
   Both numbers are zero-based. Offsets count UTF-16 code units within the node.
+
+To reconstruct a passage from any contiguous selection, join first, then trim:
+
+```python
+selected = segments[start:stop]
+passage = "".join(s.text for s in selected).strip()
+```
 
 ### Resolve positions in a browser
 

@@ -2,7 +2,7 @@
 
 import re
 from bisect import bisect_left, bisect_right
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import accumulate, pairwise
 
 from justhtml import JustHTML
@@ -14,8 +14,10 @@ from uniseg.sentencebreak import sentence_boundaries
 class Segment:
     """A sentence or fragment with a half-open DOM range.
 
-    ``start`` and ``end`` are (text node index, UTF-16 offset) pairs.
-    ``text`` is trimmed with whitespace runs collapsed to single spaces.
+    ``text`` collapses whitespace runs to single spaces and retains the
+    following separator, if any: a space within a block or a newline between
+    blocks. ``start`` and ``end`` are (text node index, UTF-16 offset) pairs
+    that exclude surrounding whitespace and separators.
     """
 
     text: str
@@ -66,9 +68,17 @@ def segment_html(html: bytes) -> tuple[Segment, ...]:
     for block in blocks.split("\0"):
         text, offsets = _collapse_whitespace(block, offset)
         offset = offsets[-1]
+        text = text.rstrip()
+        if not text:
+            continue
+        if segments:
+            previous = segments[-1]
+            segments[-1] = replace(previous, text=previous.text + "\n")
+
         for start, end in pairwise(sentence_boundaries(text)):
             if text[start] == " ":
                 start += 1
+            sentence = text[start:end]
             if text[end - 1] == " ":
                 end -= 1
             if start >= end:
@@ -79,7 +89,7 @@ def segment_html(html: bytes) -> tuple[Segment, ...]:
             j = bisect_left(node_starts, offsets[end]) - 1
             segments.append(
                 Segment(
-                    text=text[start:end],
+                    text=sentence,
                     start=(i, offsets[start] - node_starts[i]),
                     end=(j, offsets[end] - node_starts[j]),
                 )
