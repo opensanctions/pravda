@@ -26,26 +26,28 @@ snapshot's stored evidence and stored as a content-addressed artifact
 
     html_path = await snapshot.derive_standalone_html(storage)
 
-Extract text blocks in document order, including hidden content. The
-function works in memory and leaves persistence to the application::
+Derive an ordered tuple of :class:`Segment` values with text and DOM
+ranges, including hidden content. This works entirely in memory. Persist
+it alongside the exact standalone HTML to keep positions meaningful::
 
-    from pravda import derive_text
+    from pravda import segment_html
 
     html = await storage.read_artifact(html_path)
-    blocks = derive_text(html)
+    segments = segment_html(html)
 """
 
 from pravda.config import Timeouts
 from pravda.pravda import InfrastructureError, Pravda
 from pravda.snapshots import Snapshot
 from pravda.storage import Storage
-from pravda.text import derive_text
+from pravda.text import Segment, segment_html
 
 __all__ = [
     "InfrastructureError",
     "Pravda",
+    "Segment",
     "Snapshot",
     "Storage",
     "Timeouts",
-    "derive_text",
+    "segment_html",
 ]

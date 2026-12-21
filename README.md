@@ -8,7 +8,8 @@ HTML and records the HTTP traffic. From a single snapshot, you can derive:
 
 - **Standalone HTML** — a self-contained copy of the page you can open
   without revisiting the website.
-- **Addressable text** — an ordered list of text blocks you can cite by index.
+- **Addressable text** — ordered segments that point to exact ranges in the
+  standalone HTML.
 
 ## Installation
 
@@ -109,29 +110,43 @@ Path("page.html").write_bytes(await storage.read_artifact(html_path))
 
 ## Derive addressable text
 
-`derive_text` takes UTF-8 HTML bytes and returns a list of strings in
-document order. It uses [JustHTML](https://github.com/EmilStenstrom/justhtml)
-without a browser or storage access. Paragraphs, headings and individual table
-cells are separate blocks. Hidden content is included and whitespace is collapsed.
+`segment_html` takes the exact UTF-8 bytes of the standalone HTML and returns
+an immutable tuple of `Segment` dataclasses in document order. It needs no
+browser or storage access. Save the tuple alongside the HTML if you cite
+segments by index: future versions may split the same text differently.
 
 ```python
-from pravda import derive_text
+from pravda import segment_html
 
 html = await storage.read_artifact(html_path)
-blocks = derive_text(html)
+segments = segment_html(html)
 ```
 
-For example, you can show a language model numbered blocks and ask for the
-zero-based indices of the first and last blocks that support a claim. Use
-those indices to recover the passage from the same list:
+[JustHTML](https://github.com/EmilStenstrom/justhtml) separates structural
+blocks such as headings, paragraphs and individual table cells. Within each
+block, [uniseg](https://pypi.org/project/uniseg/) applies Unicode sentence
+boundaries. A segment can be a fragment or span several inline elements.
+Hidden text is included. A document without a body or eligible text yields
+an empty tuple.
 
-```python
-passage = " ".join(blocks[first : last + 1])
-```
+- `text` is trimmed, with whitespace runs collapsed to single spaces.
+- `start` (inclusive) and `end` (exclusive) are `(node_index, offset)` pairs
+  pointing to the original, uncollapsed text, excluding outer whitespace.
+  Both numbers are zero-based. Offsets count UTF-16 code units within the node.
 
-For a durable citation, save the passage with `html_path`. If you want to
-cite by index instead, save the block list too: changes to text extraction
-can shift indices. Block indices are not positions in the HTML.
+### Resolve positions in a browser
+
+Load the same UTF-8 HTML without modifying the body. Call `document.body.normalize()`
+to merge adjacent text nodes, then use a `TreeWalker` with `NodeFilter.SHOW_TEXT`
+rooted at `document.body`. Number its text nodes in order, **skipping** nodes
+whose `parentElement.closest("script, style, noscript, template")` matches.
+Count all other nodes, including whitespace-only and hidden ones. Do not remove
+excluded elements before normalizing: that can merge unrelated nodes.
+
+For a selection from the first through the last chosen segment, pass the
+first `start` and last `end` to `Range.setStart(nodes[i], offset)` and
+`Range.setEnd(nodes[j], offset)` respectively. The range identifies the original
+occurrence without searching for the segment text.
 
 ## Interact with a page
 
