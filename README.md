@@ -125,13 +125,19 @@ segments = segment_html(html)
 [JustHTML](https://github.com/EmilStenstrom/justhtml) separates structural
 blocks such as headings, paragraphs and individual table cells. Within each
 block, [uniseg](https://pypi.org/project/uniseg/) applies Unicode sentence
-boundaries. A segment can be a fragment or span several inline elements.
-Hidden text is included. A document without a body or eligible text yields
-an empty tuple.
+boundaries. Segments also split at the start and end of each hyperlink
+(`a[href]`), so one segment never mixes linked and unlinked text. A link can
+span multiple sentences or blocks; each linked segment carries the same
+`href`. Hidden text is included. A document without a body or eligible text
+yields an empty tuple.
 
-- `text` collapses whitespace runs to single spaces. A space between sentences
-  stays on the preceding segment. No space is added where there was none.
-  Between nonempty blocks, the preceding segment ends with `\n` instead.
+- `text` collapses whitespace runs to single spaces. A space between segments
+  stays on the preceding segment, even across a link boundary. No space is
+  added where there was none. Between nonempty blocks, the preceding segment
+  ends with `\n` instead.
+- `href` is the attribute value in the standalone HTML, or `None` for unlinked
+  text. Fragment references such as `#notes` are preserved. Links without
+  text, such as image-only links, produce no segments.
 - `start` (inclusive) and `end` (exclusive) are `(node_index, offset)` pairs
   pointing to the original, uncollapsed text, excluding surrounding whitespace
   and the added newlines.

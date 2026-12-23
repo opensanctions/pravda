@@ -35,8 +35,10 @@ it alongside the exact standalone HTML to keep positions meaningful::
     html = await storage.read_artifact(html_path)
     segments = segment_html(html)
 
-Segment text includes separators, but DOM ranges exclude them. Reconstruct
-any contiguous passage with ``"".join(s.text for s in selected).strip()``.
+Segments split at hyperlink boundaries. ``segment.href`` is the link's
+``href`` in the standalone HTML or ``None`` for unlinked text. Segment text
+includes separators, but DOM ranges exclude them. Reconstruct any contiguous
+passage with ``"".join(s.text for s in selected).strip()``.
 """
 
 from pravda.config import Timeouts

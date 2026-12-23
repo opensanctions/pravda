@@ -9,27 +9,36 @@ from tests.helpers import FIXTURES
 def test_segments_split_sentences_within_blocks_including_hidden_text():
     segments = segment_html((FIXTURES / "text.html").read_bytes())
 
-    assert [s.text for s in segments] == [
-        "About. ",
-        "Our team.\n",
-        "Small screen only\n",
-        "Meet Zoë 😀. ",
-        "She leads our team.\n",
-        "Name\n",
-        "Title\n",
-        "Ada Lovelace\n",
-        "Dr. of Computing\n",
-        "Closed menu\n",
-        "Ada Lovelace\n",
-        "😀 She won. ",
-        "She led the city. ",
-        "Later she retired.\n",
-        "She won.[",
-        "1] She led.\n",
-        "東京。",
-        "大阪。",
+    assert [(s.text, s.href) for s in segments] == [
+        ("About. ", None),
+        ("Our team.\n", None),
+        ("Small screen only\n", None),
+        ("Meet Zoë 😀. ", None),
+        ("She leads ", None),
+        ("our team", "/team"),
+        (".\n", None),
+        ("See ", None),
+        ("full ", "/cv"),
+        ("CV ", "/cv"),
+        ("now.\n", None),
+        ("Name\n", None),
+        ("Title\n", None),
+        ("Ada Lovelace\n", None),
+        ("Dr. of Computing\n", None),
+        ("Closed menu\n", None),
+        ("Ada Lovelace\n", None),
+        ("😀 She won. ", "#win"),
+        ("She ", "#win"),
+        ("led ", None),
+        ("the city. ", "#city"),
+        ("Later ", "#city"),
+        ("she retired.\n", None),
+        ("She won.[", None),
+        ("1] She led.\n", None),
+        ("東京。", None),
+        ("大阪。", None),
     ]
-    assert "".join(s.text for s in segments[12:-1]).strip() == (
+    assert "".join(s.text for s in segments[18:-1]).strip() == (
         "She led the city. Later she retired.\nShe won.[1] She led.\n東京。"
     )
 
@@ -74,5 +83,5 @@ async def test_segments_resolve_to_the_original_occurrences(browser):
         "span",
         "tspan",
     ]
-    assert ["She led\n    the city.", "a", "a"] in ranges
+    assert ["our team", "a", "em"] in ranges
     assert ranges[-2:] == [["東京。", "span", "span"], ["大阪。", "p", "p"]]
